@@ -31,14 +31,12 @@ public class OwnerClubController {
         return ResponseEntity.ok(this.clubService.fetchClubsByOwner(pageable, name));
     }
 
-    // 2. Lấy chi tiết 1 sân để sửa
     @GetMapping("/clubs/{id}")
     @ApiMessage("Get club detail")
     public ResponseEntity<ClubResponseDTO> getClubById(@PathVariable("id") long id) {
         return ResponseEntity.ok(this.clubService.getClubByIdForOwner(id));
     }
 
-    // 3. Tạo mới sân (Dành cho trang ClubAdd)
     @PostMapping("/clubs")
     @ApiMessage("Create new club")
     public ResponseEntity<ClubResponseDTO> createNewClub(@Valid @RequestBody ClubRequestDTO requestDTO) {
@@ -46,7 +44,6 @@ public class OwnerClubController {
         return ResponseEntity.status(HttpStatus.CREATED).body(newClub);
     }
 
-    // 4. Cập nhật sân
     @PutMapping("/clubs/{id}")
     @ApiMessage("Update club")
     public ResponseEntity<ClubResponseDTO> updateClub(
@@ -55,7 +52,6 @@ public class OwnerClubController {
         return ResponseEntity.ok(this.clubService.updateClub(id, requestDTO));
     }
 
-    // 5. Xóa sân
     @DeleteMapping("/clubs/{id}")
     @ApiMessage("Delete club")
     public ResponseEntity<Void> deleteClub(@PathVariable("id") long id) {
