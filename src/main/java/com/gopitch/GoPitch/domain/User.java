@@ -64,6 +64,7 @@ public class User {
     private int point = 0;
 
     @Column(columnDefinition = "MEDIUMTEXT")
+    @JsonIgnore
     private String refreshToken;
 
     @Column(name = "streak_count")

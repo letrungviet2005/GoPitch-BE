@@ -26,18 +26,27 @@ import com.gopitch.GoPitch.util.error.DuplicateResourceException;
 public class PaymentService {
 
     private final PayOSProperties payOSProperties;
-    private final CalenderService calenderService;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final BookingService booking;
+    private final com.gopitch.GoPitch.repository.PaymentOrderRepository orders;
+    private final RestTemplate restTemplate;
+    private final com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
-    public PaymentService(PayOSProperties payOSProperties, CalenderService calenderService) {
-        this.payOSProperties = payOSProperties;
-        this.calenderService = calenderService;
+    public PaymentService(PayOSProperties properties, BookingService booking, com.gopitch.GoPitch.repository.PaymentOrderRepository orders) {
+        this.payOSProperties=properties;this.booking=booking;this.orders=orders;
+        var factory=new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);factory.setReadTimeout(10000);restTemplate=new RestTemplate(factory);
     }
 
-    public Map<String, Object> createPaymentLink(int amount) {
+    @org.springframework.transaction.annotation.Transactional
+    public Map<String, Object> createPaymentLink(long clubId, List<Long> calendarIds, String key) {
         validatePayOSConfig();
 
-        long orderCode = System.currentTimeMillis() / 1000;
+        var order=booking.prepare(clubId, calendarIds, key);
+        order=orders.lockById(order.getId()).orElseThrow();
+        if(order.getCheckoutUrl()!=null || !order.getState().equals("PENDING")) return booking.result(order);
+        if(order.getExpiresAt().isBefore(java.time.Instant.now())) throw new BadRequestException("Đơn đã hết hạn, hãy tạo yêu cầu mới");
+        long orderCode=order.getId();
+        int amount=Math.toIntExact(order.getAmount());
         String description = "GO-PITCH " + orderCode;
         String returnUrl = payOSProperties.getReturnUrl();
         String cancelUrl = payOSProperties.getCancelUrl();
@@ -53,6 +62,7 @@ public class PaymentService {
         requestBody.put("cancelUrl", cancelUrl);
         requestBody.put("returnUrl", returnUrl);
         requestBody.put("signature", signature);
+        requestBody.put("expiredAt", order.getExpiresAt().getEpochSecond());
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, payOSHeaders());
         ResponseEntity<Map> response = restTemplate.postForEntity(
@@ -63,76 +73,46 @@ public class PaymentService {
             @SuppressWarnings("unchecked")
             Map<String, Object> result = new HashMap<>((Map<String, Object>) dataMap);
             result.put("orderCode", orderCode);
-            return result;
+            order.setCheckoutUrl(String.valueOf(result.get("checkoutUrl")));
+            orders.save(order);
+            return booking.result(order);
         }
         throw new BadRequestException("Không thể tạo link thanh toán PayOS.");
     }
 
-    public void confirmPayment(String orderCode, List<Map<String, Object>> slots, Long clubId, Double totalAmount) {
-        if (calenderService.isOrderAlreadyProcessed(Long.valueOf(orderCode))) {
-            throw new DuplicateResourceException("Giao dịch này đã được xử lý trước đó.");
-        }
-
-        String status = fetchPaymentStatus(orderCode);
-        if (!"PAID".equals(status)) {
-            throw new BadRequestException("Giao dịch chưa được thanh toán.");
-        }
-
-        calenderService.createBookingTransaction(slots, clubId, totalAmount, Long.valueOf(orderCode));
-    }
-
-    public void handleWebhook(Map<String, Object> payload) {
-        if (payload == null || !payload.containsKey("data")) {
-            throw new BadRequestException("Webhook payload không hợp lệ.");
-        }
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> data = (Map<String, Object>) payload.get("data");
-        String orderCode = String.valueOf(data.get("orderCode"));
-        String status = String.valueOf(data.get("status"));
-
-        if (!"PAID".equals(status)) {
-            return;
-        }
-
-        if (calenderService.isOrderAlreadyProcessed(Long.valueOf(orderCode))) {
-            return;
-        }
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> metadata = data.get("metadata") instanceof Map<?, ?> meta
-                ? (Map<String, Object>) meta
-                : null;
-
-        if (metadata == null) {
-            return;
-        }
-
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> slots = (List<Map<String, Object>>) metadata.get("slots");
-        Long clubId = Long.valueOf(metadata.get("clubId").toString());
-        Double totalAmount = Double.valueOf(metadata.get("totalAmount").toString());
-        String userEmail = metadata.get("userEmail") != null ? metadata.get("userEmail").toString() : null;
-
-        calenderService.createBookingTransaction(slots, clubId, totalAmount, Long.valueOf(orderCode), userEmail);
-    }
-
-    public String fetchPaymentStatus(String orderCode) {
+    public Map<String,Object> confirmPayment(long orderCode) {
+        var order=booking.owned(orderCode);
+        if(!order.getState().equals("PENDING")) return booking.result(order);
         validatePayOSConfig();
+        ResponseEntity<Map> response=restTemplate.exchange("https://api-merchant.payos.vn/v2/payment-requests/"+orderCode,
+            HttpMethod.GET,new HttpEntity<>(payOSHeaders()),Map.class);
+        if(response.getBody()==null || !(response.getBody().get("data") instanceof Map<?,?> data)) throw new BadRequestException("Không lấy được trạng thái thanh toán");
+        if(!"PAID".equals(data.get("status"))) return booking.result(order);
+        if(!String.valueOf(orderCode).equals(String.valueOf(data.get("orderCode")))) throw new BadRequestException("Sai mã đơn hàng");
+        return booking.settle(orderCode,Long.parseLong(data.get("amountPaid").toString()));
+    }
 
-        HttpEntity<String> entity = new HttpEntity<>(payOSHeaders());
-        ResponseEntity<Map> response = restTemplate.exchange(
-                "https://api-merchant.payos.vn/v2/payment-requests/" + orderCode,
-                HttpMethod.GET, entity, Map.class);
-
-        Map<String, Object> responseBody = response.getBody();
-        if (responseBody == null || responseBody.get("data") == null) {
-            throw new BadRequestException("Không lấy được trạng thái thanh toán.");
-        }
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> data = (Map<String, Object>) responseBody.get("data");
-        return data.get("status").toString();
+    public void handleWebhook(Map<String,Object> payload) {
+        validatePayOSConfig();
+        vn.payos.type.WebhookData verified;
+        try {
+            if(!(payload.get("data") instanceof Map<?,?> data)) throw new IllegalArgumentException();
+            // SDK 1.0.1 has builder-only DTOs; use its builder, never a home-grown verifier.
+            var builder=vn.payos.type.WebhookData.builder();
+            for(var method:builder.getClass().getMethods()) {
+                if(method.getParameterCount()!=1 || !data.containsKey(method.getName())) continue;
+                Object raw=data.get(method.getName());
+                if(raw!=null) method.invoke(builder,mapper.convertValue(raw,method.getParameterTypes()[0]));
+            }
+            var webhook=vn.payos.type.Webhook.builder().code(String.valueOf(payload.get("code")))
+                .desc(String.valueOf(payload.get("desc"))).success(Boolean.TRUE.equals(payload.get("success")))
+                .signature(String.valueOf(payload.get("signature"))).data(builder.build()).build();
+            verified=new vn.payos.PayOS(payOSProperties.getClientId(),payOSProperties.getApiKey(),payOSProperties.getChecksumKey()).verifyPaymentWebhookData(webhook);
+        } catch(Exception e) {throw new BadRequestException("Chữ ký webhook không hợp lệ");}
+        if(!Boolean.TRUE.equals(payload.get("success")) || !"00".equals(verified.getCode()) || !"VND".equals(verified.getCurrency())) return;
+        // Provider verification probes may reference no local order. Never create one from webhook data.
+        if(!orders.existsById(verified.getOrderCode())) return;
+        booking.settle(verified.getOrderCode(),verified.getAmount());
     }
 
     private HttpHeaders payOSHeaders() {

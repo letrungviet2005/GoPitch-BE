@@ -10,6 +10,8 @@ import java.util.List;
 
 @Repository
 public interface CalenderRepository extends JpaRepository<Calender, Long> {
+    @Query("select c from Calender c join fetch c.pitch p join fetch p.club where c.startTime between :start and :end")
+    List<Calender> findByStartTimeBetween(LocalDateTime start, LocalDateTime end);
 
     // Tìm slot theo pitch và khoảng thời gian
     List<Calender> findByPitchIdAndStartTimeBetween(Long pitchId, LocalDateTime start, LocalDateTime end);

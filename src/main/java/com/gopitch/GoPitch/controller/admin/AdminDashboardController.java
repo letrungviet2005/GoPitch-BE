@@ -33,6 +33,7 @@ public class AdminDashboardController {
     @ApiMessage("Fetch admin dashboard metrics")
     public ResponseEntity<Map<String, Object>> getMetrics() {
         double revenue = billRepository.findAll().stream()
+                .filter(bill -> bill.isStatus())
                 .mapToDouble(bill -> bill.getPrice())
                 .sum();
 

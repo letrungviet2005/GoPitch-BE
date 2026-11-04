@@ -26,7 +26,7 @@ public class GlobalException {
         RestResponse<Object> res = new RestResponse<Object>();
         res.setStatusCode(HttpStatus.INTERNAL_SERVER_ERROR.value());
         res.setError("Internal server error...");
-        res.setMessage(ex.getMessage());
+        res.setMessage("Lỗi nội bộ. Vui lòng thử lại sau.");
 
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(res);
     }
@@ -115,6 +115,14 @@ public class GlobalException {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(res);
     }
 
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<?> status(org.springframework.web.server.ResponseStatusException ex) {
+        return ResponseEntity.status(ex.getStatusCode()).body(java.util.Map.of("message", ex.getReason() == null ? "Request failed" : ex.getReason()));
+    }
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<?> denied() { return ResponseEntity.status(403).body(java.util.Map.of("message", "Không có quyền")); }
+    @ExceptionHandler({IllegalArgumentException.class, org.springframework.http.converter.HttpMessageNotReadableException.class})
+    public ResponseEntity<?> invalid() { return ResponseEntity.badRequest().body(java.util.Map.of("message", "Dữ liệu không hợp lệ")); }
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<RestResponse<Object>> handleBadRequestException(BadRequestException ex) {
         RestResponse<Object> res = new RestResponse<>();

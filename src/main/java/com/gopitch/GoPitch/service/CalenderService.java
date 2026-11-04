@@ -58,102 +58,13 @@ public class CalenderService {
         return orderCode != null && billRepository.existsByOrderCode(orderCode);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private BookingService booking;
     @Transactional
-    public void createBookingTransaction(List<Map<String, Object>> slots, Long clubId, Double totalAmount,
-            Long orderCode) {
-        createBookingTransaction(slots, clubId, totalAmount, orderCode, null);
-    }
-
-    @Transactional
-    public void createBookingTransaction(List<Map<String, Object>> slots, Long clubId, Double totalAmount,
-            Long orderCode, String userEmailOverride) {
-        if (orderCode != null && billRepository.existsByOrderCode(orderCode)) {
-            throw new BadRequestException("Giao dịch đã được xử lý.");
-        }
-
-        String email = userEmailOverride;
-        if (email == null || email.isBlank()) {
-            email = SecurityUtil.getCurrentUserLogin()
-                    .orElseThrow(() -> new BadRequestException("Chưa đăng nhập"));
-        }
-
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng"));
-
-        Club club = clubRepository.findById(clubId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy CLB"));
-
-        double calculatedTotal = 0;
-        for (Map<String, Object> slotMap : slots) {
-            Double price = Double.valueOf(slotMap.get("price").toString());
-            calculatedTotal += price;
-        }
-
-        if (Math.abs(calculatedTotal - totalAmount) > 0.01) {
-            throw new BadRequestException("Tổng tiền không khớp với giá các slot đã chọn.");
-        }
-
-        for (Map<String, Object> slotMap : slots) {
-            Long pitchId = Long.valueOf(slotMap.get("pitchId").toString());
-            String dateStr = slotMap.get("date").toString();
-            String timeStr = slotMap.get("time").toString();
-
-            LocalDate date = LocalDate.parse(dateStr);
-            LocalTime time = LocalTime.parse(timeStr);
-            LocalDateTime startTime = date.atTime(time);
-
-            Calender calendar = calenderRepository.findByPitchIdAndStartTime(pitchId, startTime);
-            if (calendar != null && placedRepository.existsByCalendarIdAndStatusTrue(calendar.getId())) {
-                throw new BadRequestException("Slot " + dateStr + " " + timeStr + " đã được đặt.");
-            }
-        }
-
-        Bill bill = new Bill();
-        bill.setUser(user);
-        bill.setClub(club);
-        bill.setPrice(totalAmount);
-        bill.setStatus(true);
-        bill.setOrderCode(orderCode);
-        bill.setCreatedAt(LocalDateTime.now().toString());
-        bill = billRepository.save(bill);
-
-        for (Map<String, Object> slotMap : slots) {
-            Long pitchId = Long.valueOf(slotMap.get("pitchId").toString());
-            String dateStr = slotMap.get("date").toString();
-            String timeStr = slotMap.get("time").toString();
-            Double price = Double.valueOf(slotMap.get("price").toString());
-
-            LocalDate date = LocalDate.parse(dateStr);
-            LocalTime time = LocalTime.parse(timeStr);
-            LocalDateTime startTime = date.atTime(time);
-
-            Calender calendar = calenderRepository.findByPitchIdAndStartTime(pitchId, startTime);
-
-            if (calendar == null) {
-                Pitch pitch = pitchRepository.findById(pitchId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Sân không tồn tại"));
-                calendar = new Calender();
-                calendar.setPitch(pitch);
-                calendar.setPrice(price);
-                calendar.setStartTime(startTime);
-                calendar.setEndTime(startTime.plusMinutes(60));
-                calendar.setActive(true);
-                calendar.setCreatedBy(email);
-                calendar = calenderRepository.save(calendar);
-            }
-
-            Placed placed = new Placed();
-            placed.setBill(bill);
-            placed.setCalendar(calendar);
-            placed.setStatus(true);
-            placedRepository.save(placed);
-
-            calendar.setActive(false);
-            calenderRepository.save(calendar);
-        }
-    }
-
     public void generateForPitch(Long pitchId, LocalDate date) {
+        var pitch=pitchRepository.lockById(pitchId).orElseThrow(() -> new ResourceNotFoundException("Sân không tồn tại"));
+        booking.manage(pitch.getClub());
+        if(date.isBefore(BookingService.now().toLocalDate()) || date.isAfter(BookingService.now().toLocalDate().plusDays(90))) throw new BadRequestException("Ngày ngoài phạm vi 90 ngày");
         List<PitchPrice> prices = pitchPriceRepository.findByPitchId(pitchId);
         for (PitchPrice priceConfig : prices) {
             generateSlotsFromPrice(priceConfig, date, 60);

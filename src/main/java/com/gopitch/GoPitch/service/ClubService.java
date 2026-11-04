@@ -105,11 +105,22 @@ public class ClubService {
             }).collect(Collectors.toList()));
         }
 
-        if (club.getUser() != null) {
-            streakService.updateUserStreak(club.getUser());
-        }
+
 
         return response;
+    }
+
+    private void validateClub(ClubRequestDTO r) {
+        if(r.getName()==null||r.getName().isBlank()||r.getAddress()==null||r.getAddress().isBlank()||r.getTimeStart()==null||r.getTimeEnd()==null||!r.getTimeStart().isBefore(r.getTimeEnd())) throw new BadRequestException("Tên, địa chỉ và giờ mở đóng cửa hợp lệ là bắt buộc");
+        if(r.getPitches()!=null) for(var p:r.getPitches()) {
+            var prices=p.getPitchPrices()!=null?p.getPitchPrices():r.getPitchPrices()==null?java.util.List.<ClubRequestDTO.PitchPriceDTO>of():r.getPitchPrices().stream().filter(x->java.util.Objects.equals(x.getPitchId(),p.getId())).toList();
+            var sorted=new ArrayList<>(prices);sorted.sort(java.util.Comparator.comparing(ClubRequestDTO.PitchPriceDTO::getTimeStart,java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())));
+            java.time.LocalTime last=null;
+            for(var pp:sorted) {
+                if(pp.getTimeStart()==null||pp.getTimeEnd()==null||!pp.getTimeStart().isBefore(pp.getTimeEnd())||pp.getTimeStart().isBefore(r.getTimeStart())||pp.getTimeEnd().isAfter(r.getTimeEnd())||!Double.isFinite(pp.getPrice())||pp.getPrice()<=0||pp.getPrice()%1!=0||(last!=null&&pp.getTimeStart().isBefore(last))) throw new BadRequestException("Bảng giá không hợp lệ hoặc chồng lấn");
+                last=pp.getTimeEnd();
+            }
+        }
     }
 
     private void verifyClubOwnership(Club club) {
@@ -119,7 +130,7 @@ public class ClubService {
         User currentUser = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User không tồn tại"));
 
-        boolean isAdmin = currentUser.getRole() != null && "ADMIN".equals(currentUser.getRole().getName());
+        boolean isAdmin = currentUser.getRole() != null && "ADMIN".equalsIgnoreCase(currentUser.getRole().getName());
         boolean isOwner = club.getUser() != null && email.equals(club.getUser().getEmail());
 
         if (!isAdmin && !isOwner) {
@@ -129,14 +140,15 @@ public class ClubService {
 
     @Transactional
     public ClubResponseDTO createClub(ClubRequestDTO requestDTO) {
+        validateClub(requestDTO);
         String email = SecurityUtil.getCurrentUserLogin()
                 .orElseThrow(() -> new BadRequestException("Chưa đăng nhập"));
         User currentUser = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User không tồn tại"));
 
         if (currentUser.getRole() == null
-                || (!"OWNER".equals(currentUser.getRole().getName())
-                        && !"ADMIN".equals(currentUser.getRole().getName()))) {
+                || (!"OWNER".equalsIgnoreCase(currentUser.getRole().getName())
+                        && !"ADMIN".equalsIgnoreCase(currentUser.getRole().getName()))) {
             throw new PermissionException("Chỉ chủ sân hoặc admin mới được tạo CLB.");
         }
 
@@ -225,10 +237,11 @@ public class ClubService {
 
         clubDB.getImageClubs().clear();
         clubDB.getExtraServices().clear();
-        clubDB.getPitchPrices().clear();
-        clubDB.getPitches().clear();
+        // Retain pitch identities and all historical calendars/bookings.
+        var existingPitches = new java.util.HashMap<Long, Pitch>();
+        clubDB.getPitches().forEach(p -> { existingPitches.put(p.getId(), p); p.setActive(false); });
 
-        clubRepository.saveAndFlush(clubDB);
+
 
         if (requestDTO.getImageClubs() != null) {
             requestDTO.getImageClubs().stream()
@@ -252,31 +265,31 @@ public class ClubService {
         }
 
         if (requestDTO.getPitches() != null) {
-            for (var pDTO : requestDTO.getPitches()) {
-                Pitch pitch = new Pitch();
-                pitch.setName(pDTO.getName());
-                pitch.setActive(pDTO.isActive());
-                pitch.setClub(clubDB);
-
-                if (requestDTO.getPitchPrices() != null) {
-                    List<PitchPrice> pricesForThisPitch = requestDTO.getPitchPrices().stream()
-                            .filter(ppDTO -> String.valueOf(ppDTO.getPitchId()).equals(String.valueOf(pDTO.getId())))
-                            .map(ppDTO -> {
-                                PitchPrice pp = new PitchPrice();
-                                pp.setName(ppDTO.getName());
-                                pp.setPrice(ppDTO.getPrice());
-                                pp.setTimeStart(ppDTO.getTimeStart());
-                                pp.setTimeEnd(ppDTO.getTimeEnd());
-                                pp.setClub(clubDB);
-                                pp.setPitch(pitch);
-                                return pp;
-                            }).collect(Collectors.toList());
-
-                    pitch.setPitchPrices(pricesForThisPitch);
-                    clubDB.getPitchPrices().addAll(pricesForThisPitch);
+            for (var pd : requestDTO.getPitches()) {
+                Pitch pitch;
+                if (pd.getId() != null && pd.getId() > 0) {
+                    pitch = existingPitches.get(pd.getId());
+                    if (pitch == null) throw new PermissionException("Sân không thuộc CLB");
+                } else {
+                    pitch = new Pitch(); pitch.setClub(clubDB);
+                    pitch.setPitchPrices(new ArrayList<>()); clubDB.getPitches().add(pitch);
                 }
-
-                clubDB.getPitches().add(pitch);
+                pitch.setName(pd.getName()); pitch.setActive(pd.isActive());
+                var prices = pd.getPitchPrices() != null ? pd.getPitchPrices() :
+                    requestDTO.getPitchPrices() == null ? null : requestDTO.getPitchPrices().stream()
+                        .filter(x -> java.util.Objects.equals(x.getPitchId(), pd.getId())).toList();
+                if (prices != null) {
+                    clubDB.getPitchPrices().removeAll(pitch.getPitchPrices());
+                    pitch.getPitchPrices().clear();
+                    for (var price : prices) {
+                        if (price.getTimeStart() == null || price.getTimeEnd() == null || !price.getTimeStart().isBefore(price.getTimeEnd()) || price.getPrice() <= 0)
+                            throw new BadRequestException("Bảng giá không hợp lệ");
+                        PitchPrice pp = new PitchPrice(); pp.setClub(clubDB); pp.setPitch(pitch);
+                        pp.setName(price.getName()); pp.setPrice(price.getPrice());
+                        pp.setTimeStart(price.getTimeStart()); pp.setTimeEnd(price.getTimeEnd());
+                        pitch.getPitchPrices().add(pp); clubDB.getPitchPrices().add(pp);
+                    }
+                }
             }
         }
 
@@ -306,7 +319,8 @@ public class ClubService {
                 .orElseThrow(() -> new ResourceNotFoundException("Club not found with id: " + id));
 
         verifyClubOwnership(clubToDelete);
-        clubRepository.delete(clubToDelete);
+        clubToDelete.setActive(false);
+        clubRepository.save(clubToDelete);
     }
 
     @Transactional(readOnly = true)
@@ -379,27 +393,16 @@ public class ClubService {
     }
     @Transactional(readOnly = true)
     public ResultPaginationDTO<ClubResponseDTO> fetchClubsByOwner(Pageable pageable, String name) {
-        if (name == null || name.trim().isEmpty()) {
-            return fetchClubsByOwner(pageable);
-        }
-
-        String currentUserEmail = SecurityUtil.getCurrentUserLogin()
-                .orElseThrow(() -> new BadRequestException("User is not authenticated"));
-
-        Page<Club> pageClub = clubRepository.findByUserEmail(currentUserEmail, pageable);
-        String keyword = name.trim().toLowerCase();
-
-        List<ClubResponseDTO> listDTO = pageClub.getContent().stream()
-                .filter(club -> club.getName() != null && club.getName().toLowerCase().contains(keyword))
-                .map(this::convertToClubResponseDTO)
-                .collect(Collectors.toList());
-
-        ResultPaginationDTO.Meta meta = new ResultPaginationDTO.Meta(
-                pageable.getPageNumber() + 1,
-                pageable.getPageSize(),
-                pageClub.getTotalPages(),
-                listDTO.size());
-
-        return new ResultPaginationDTO<>(meta, listDTO);
+        String email=SecurityUtil.getCurrentUserLogin().orElseThrow(() -> new PermissionException("Chưa đăng nhập"));
+        User user=userRepository.findByEmail(email).orElseThrow();
+        boolean admin=user.getRole()!=null && "ADMIN".equalsIgnoreCase(user.getRole().getName());
+        Specification<Club> spec=(root,q,cb)-> {
+            List<Predicate> filters=new ArrayList<>();
+            if(!admin) filters.add(cb.equal(root.get("user").get("id"),user.getId()));
+            if(name!=null&&!name.isBlank())filters.add(cb.like(cb.lower(root.get("name")),"%"+name.toLowerCase(java.util.Locale.ROOT)+"%"));
+            return cb.and(filters.toArray(new Predicate[0]));
+        };
+        var page=clubRepository.findAll(spec,pageable);
+        return new ResultPaginationDTO<>(new ResultPaginationDTO.Meta(page.getNumber()+1,page.getSize(),page.getTotalPages(),page.getTotalElements()),page.getContent().stream().map(this::convertToClubResponseDTO).toList());
     }
 }

@@ -80,11 +80,13 @@ public class RoleService {
     public void delete(long id) {
         Role role = roleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Role not found with id: " + id));
-        roleRepository.delete(role);
+        if(java.util.Set.of("USER","OWNER","ADMIN").contains(role.getName().toUpperCase(java.util.Locale.ROOT))) throw new com.gopitch.GoPitch.util.error.BadRequestException("Không xóa vai trò hệ thống");
+        role.setActive(false);roleRepository.save(role);
     }
 
     private void applyRequest(Role role, RoleRequestDTO requestDTO) {
-        role.setName(requestDTO.getName());
+        if(role.getId()>0 && java.util.Set.of("USER","OWNER","ADMIN").contains(role.getName().toUpperCase(java.util.Locale.ROOT)) && (!role.getName().equalsIgnoreCase(requestDTO.getName()) || !requestDTO.isActive())) throw new com.gopitch.GoPitch.util.error.BadRequestException("Không đổi tên hoặc tắt vai trò hệ thống");
+        role.setName(requestDTO.getName().toUpperCase(java.util.Locale.ROOT));
         role.setDescription(requestDTO.getDescription());
         role.setActive(requestDTO.isActive());
 

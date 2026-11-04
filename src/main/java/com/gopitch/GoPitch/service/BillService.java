@@ -71,7 +71,7 @@ public class BillService {
     @Transactional(readOnly = true)
     public Map<String, Object> getAdminRevenueSummary() {
         List<Bill> bills = billRepository.findAll();
-        double total = bills.stream().mapToDouble(Bill::getPrice).sum();
+        double total = bills.stream().filter(Bill::isStatus).mapToDouble(Bill::getPrice).sum();
         long paidCount = bills.stream().filter(Bill::isStatus).count();
 
         return Map.of(

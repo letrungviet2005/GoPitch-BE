@@ -49,6 +49,8 @@ public class AuthController {
 
     @Value("${fourstars.jwt.refresh-token-validity-in-seconds}")
     private long refreshTokenExpiration;
+    @Value("${fourstars.cookie-secure:true}")
+    private boolean cookieSecure;
 
     public AuthController(AuthenticationManagerBuilder authenticationManagerBuilder,
             AuthenticationManager authenticationManager,
@@ -107,7 +109,7 @@ public class AuthController {
         ResponseCookie resCookies = ResponseCookie
                 .from("refresh_token", refreshToken)
                 .httpOnly(true)
-                .secure(true)
+                .secure(cookieSecure).sameSite("Lax")
                 .path("/api/v1/auth")
                 .maxAge(refreshTokenExpiration)
                 .build();
@@ -159,7 +161,7 @@ public class AuthController {
 
         User currentUserDB = this.userService.getUserByRefreshTokenAndEmail(refreshTokenFromCookie, email);
 
-        if (currentUserDB == null) {
+        if (currentUserDB == null || !currentUserDB.isActive()) {
             throw new ResourceNotFoundException("Invalid refresh token or user mismatch.");
         }
 
@@ -187,7 +189,7 @@ public class AuthController {
         ResponseCookie newResCookies = ResponseCookie
                 .from("refresh_token", newRefreshToken)
                 .httpOnly(true)
-                .secure(true)
+                .secure(cookieSecure).sameSite("Lax")
                 .path("/api/v1/auth")
                 .maxAge(refreshTokenExpiration)
                 .build();
@@ -210,7 +212,7 @@ public class AuthController {
         ResponseCookie deleteCookie = ResponseCookie
                 .from("refresh_token", "")
                 .httpOnly(true)
-                .secure(true)
+                .secure(cookieSecure).sameSite("Lax")
                 .path("/api/v1/auth")
                 .maxAge(0)
                 .build();

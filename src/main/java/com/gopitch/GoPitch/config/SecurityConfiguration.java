@@ -73,6 +73,8 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(
                         authz -> authz
                                 .requestMatchers(whiteList).permitAll()
+                                .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                                .requestMatchers("/api/v1/owner/**", "/api/v1/ai/predict", "/api/v1/calendars/generate").hasAnyRole("ADMIN", "OWNER")
                                 .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
@@ -88,7 +90,7 @@ public class SecurityConfiguration {
     @Bean
     public JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtGrantedAuthoritiesConverter grantedAuthoritiesConverter = new JwtGrantedAuthoritiesConverter();
-        grantedAuthoritiesConverter.setAuthorityPrefix("ROLE_"); // Thường thì prefix là "ROLE_"
+        grantedAuthoritiesConverter.setAuthorityPrefix(""); // Thường thì prefix là "ROLE_"
         grantedAuthoritiesConverter.setAuthoritiesClaimName("permission"); // Đảm bảo claim 'permission' chứa
                                                                            // roles/authorities
         // Nếu claim 'permission' chứa authorities không có prefix "ROLE_", thì

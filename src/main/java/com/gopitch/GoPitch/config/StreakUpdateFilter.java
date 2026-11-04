@@ -41,21 +41,21 @@ public class StreakUpdateFilter extends OncePerRequestFilter {
             return;
         }
 
-        try {
-            Optional<String> userEmailOpt = SecurityUtil.getCurrentUserLogin();
-
-            if (userEmailOpt.isPresent()) {
-                userRepository.findByEmail(userEmailOpt.get())
-                        .ifPresent(user -> {
-                            try {
-                                streakService.updateUserStreak(user);
-                            } catch (Exception ex) {
-                                logger.warn("Streak update failed for user " + user.getEmail(), ex);
-                            }
-                        });
+        var email = SecurityUtil.getCurrentUserLogin();
+        if (email.isPresent()) {
+            var current = userRepository.findByEmail(email.get());
+            if (current.isEmpty() || !current.get().isActive()) {
+                response.sendError(401, "Account unavailable"); return;
             }
-        } catch (Exception e) {
-            logger.error("Could not update user streak", e);
+            // Resolve current role on every request: role changes revoke old JWT privileges.
+            var user = current.get();
+            var role = user.getRole();
+            var authorities = role == null || !role.isActive() ? java.util.List.<org.springframework.security.core.GrantedAuthority>of()
+                : java.util.List.<org.springframework.security.core.GrantedAuthority>of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role.getName().toUpperCase(java.util.Locale.ROOT)));
+            var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(auth.getPrincipal(), null, authorities));
+            streakService.updateUserStreak(user);
         }
 
         filterChain.doFilter(request, response);

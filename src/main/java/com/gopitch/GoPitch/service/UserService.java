@@ -111,18 +111,8 @@ public class UserService implements UserDetailsService {
         newUser.setActive(true);
         newUser.setPoint(0);
 
-        Long roleIdToAssign = registerDTO.getRoleId();
-        Role assignedRole;
-
-        if (roleIdToAssign == null) {
-            assignedRole = roleRepository.findByName("USER")
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Default role 'USER' not found. Please ensure it exists in the database."));
-        } else {
-
-            assignedRole = roleRepository.findById(roleIdToAssign)
-                    .orElseThrow(() -> new ResourceNotFoundException("Role not found with id: " + roleIdToAssign));
-        }
+        Role assignedRole = roleRepository.findByName("USER")
+            .orElseThrow(() -> new ResourceNotFoundException("Default USER role missing"));
         newUser.setRole(assignedRole);
 
         User savedUser = userRepository.save(newUser);
@@ -137,7 +127,7 @@ public class UserService implements UserDetailsService {
 
         Role role = loaded.getRole();
         if (role != null) {
-            authorities.add("ROLE_" + role.getName());
+            authorities.add("ROLE_" + role.getName().toUpperCase(java.util.Locale.ROOT));
             if (role.getPermissions() != null) {
                 for (Permission permission : role.getPermissions()) {
                     authorities.add(permission.getName());
@@ -161,7 +151,7 @@ public class UserService implements UserDetailsService {
 
         return new org.springframework.security.core.userdetails.User(
                 user.getEmail(),
-                user.getPassword(),
+                user.getPassword(), user.isActive(), true, true, true,
                 authorities);
     }
 
