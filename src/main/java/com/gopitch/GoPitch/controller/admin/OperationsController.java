@@ -22,12 +22,15 @@ public class OperationsController {
     public Map<String,Object> report(@RequestParam LocalDate from,@RequestParam LocalDate to) {
         if(from.isAfter(to) || from.plusYears(1).isBefore(to))throw new BadRequestException("Khoảng báo cáo tối đa một năm");
         var user=booking.currentUser();boolean admin=user.getRole()!=null && "ADMIN".equalsIgnoreCase(user.getRole().getName());
-        var selected=bills.findAll().stream().filter(b->admin || b.getClub().getUser().getId()==user.getId()).filter(b->{
-            try{var d=LocalDate.parse(b.getCreatedAt().substring(0,10));return !d.isBefore(from)&&!d.isAfter(to);}catch(Exception e){return false;}
-        }).toList();
+        String fromStr = from.toString();
+        String nextDayStr = to.plusDays(1).toString();
+        var selected = admin ? bills.findForAdminReport(fromStr, nextDayStr)
+                : bills.findForOwnerReport(user.getId(), fromStr, nextDayStr);
         Map<String,Double> daily=new TreeMap<>();selected.stream().filter(b->b.isStatus()).forEach(b->daily.merge(b.getCreatedAt().substring(0,10),b.getPrice(),Double::sum));
-        var rows=selected.stream().sorted(Comparator.comparing(com.gopitch.GoPitch.domain.Bill::getId).reversed()).map(b->Map.of("id",(Object)b.getId(),"club",b.getClub().getName(),"amount",b.getPrice(),"paid",b.isStatus(),"date",b.getCreatedAt(),"slots",b.getPlaceds().stream().map(p->Map.of("pitch",p.getCalendar().getPitch().getName(),"start",p.getCalendar().getStartTime(),"end",p.getCalendar().getEndTime())).toList())).toList();
-        var conflicts=orders.findAll().stream().filter(o->o.getState().equals("PAID_CONFLICT") && (admin||o.getClub().getUser().getId()==user.getId())).map(o->Map.of("orderCode",o.getId(),"amount",o.getAmount(),"state",o.getState())).toList();
+        var rows=selected.stream().map(b->Map.of("id",(Object)b.getId(),"club",b.getClub().getName(),"amount",b.getPrice(),"paid",b.isStatus(),"date",b.getCreatedAt(),"slots",b.getPlaceds().stream().map(p->Map.of("pitch",p.getCalendar().getPitch().getName(),"start",p.getCalendar().getStartTime(),"end",p.getCalendar().getEndTime())).toList())).toList();
+        var conflictOrders = admin ? orders.findByState("PAID_CONFLICT")
+                : orders.findByStateAndClubUserId("PAID_CONFLICT", user.getId());
+        var conflicts=conflictOrders.stream().map(o->Map.of("orderCode",o.getId(),"amount",o.getAmount(),"state",o.getState())).toList();
         return Map.of("transactions",rows,"daily",daily,"total",daily.values().stream().mapToDouble(Double::doubleValue).sum(),"paidCount",selected.stream().filter(b->b.isStatus()).count(),"conflicts",conflicts);
     }
 }
