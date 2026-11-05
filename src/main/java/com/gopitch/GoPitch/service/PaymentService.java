@@ -80,15 +80,23 @@ public class PaymentService {
         throw new BadRequestException("Không thể tạo link thanh toán PayOS.");
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Map<String,Object> confirmPayment(long orderCode) {
         var order=booking.owned(orderCode);
-        if(!order.getState().equals("PENDING")) return booking.result(order);
+        order=orders.lockById(orderCode).orElseThrow();
+        if(!List.of("PENDING", "PROCESSING").contains(order.getState())) return booking.result(order);
         validatePayOSConfig();
         ResponseEntity<Map> response=restTemplate.exchange("https://api-merchant.payos.vn/v2/payment-requests/"+orderCode,
             HttpMethod.GET,new HttpEntity<>(payOSHeaders()),Map.class);
         if(response.getBody()==null || !(response.getBody().get("data") instanceof Map<?,?> data)) throw new BadRequestException("Không lấy được trạng thái thanh toán");
-        if(!"PAID".equals(data.get("status"))) return booking.result(order);
         if(!String.valueOf(orderCode).equals(String.valueOf(data.get("orderCode")))) throw new BadRequestException("Sai mã đơn hàng");
+        if(!"PAID".equals(data.get("status"))) {
+            if (!(data.get("status") instanceof String status) || status.isBlank())
+                throw new BadRequestException("Không lấy được trạng thái thanh toán");
+            order.setState(status);
+            orders.save(order);
+            return booking.result(order);
+        }
         return booking.settle(orderCode,Long.parseLong(data.get("amountPaid").toString()));
     }
 

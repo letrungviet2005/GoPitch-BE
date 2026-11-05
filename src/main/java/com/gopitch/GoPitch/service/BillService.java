@@ -70,14 +70,15 @@ public class BillService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> getAdminRevenueSummary() {
-        List<Bill> bills = billRepository.findAll();
-        double total = bills.stream().filter(Bill::isStatus).mapToDouble(Bill::getPrice).sum();
-        long paidCount = bills.stream().filter(Bill::isStatus).count();
+        var summary = billRepository.getRevenueSummary();
+        if (summary == null) {
+            return Map.of("total", 0.0, "count", 0L, "paidCount", 0L);
+        }
 
         return Map.of(
-                "total", total,
-                "count", bills.size(),
-                "paidCount", paidCount);
+                "total", summary.getTotal() == null ? 0.0 : summary.getTotal(),
+                "count", summary.getCount() == null ? 0L : summary.getCount(),
+                "paidCount", summary.getPaidCount() == null ? 0L : summary.getPaidCount());
     }
 
     private BillResponseDTO toBillResponseDTO(Bill bill) {

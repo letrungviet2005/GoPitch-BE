@@ -68,7 +68,7 @@ public class BookingService {
     public Map<String,Object> settle(long id, long amount) {
         PaymentOrder o=orders.lockById(id).orElseThrow(() -> new BadRequestException("Đơn hàng không tồn tại"));
         if(amount!=o.getAmount()) throw new BadRequestException("Số tiền thanh toán không khớp");
-        if(!o.getState().equals("PENDING")) return result(o);
+        if(!List.of("PENDING", "PROCESSING").contains(o.getState())) return result(o);
         var ids=Arrays.stream(o.getCalendarIds().split(",")).map(Long::valueOf).toList();
         var pitchIds=ids.stream().map(x -> calendars.findById(x).orElseThrow().getPitch().getId()).distinct().sorted().toList();
         pitchIds.forEach(pitches::lockById);

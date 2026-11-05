@@ -35,6 +35,12 @@ class BookingSecurityTests {
  User makeUser(Role r){User u=new User();u.setName("Test User");u.setEmail(UUID.randomUUID()+"@example.test");u.setPassword("test-password-hash");u.setRole(r);return userRepo.save(u);}
  void login(User u){SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(u.getEmail(),null,List.of()));}
  @AfterEach void clear(){SecurityContextHolder.clearContext();}
+ @Test void expiredOrderCannotCreatePaymentLink(){
+  var order=booking.prepare(club.getId(),List.of(slot.getId()),"expired-test-key");
+  order.setExpiresAt(Instant.now().minusSeconds(60));orders.save(order);
+  var error=assertThrows(BadRequestException.class,()->payment.createPaymentLink(club.getId(),List.of(slot.getId()),"expired-test-key"));
+  assertEquals("Đơn đã hết hạn, hãy tạo yêu cầu mới",error.getMessage());
+ }
  @Test void serverPriceAndIdempotentSettlement(){
   var a=booking.prepare(club.getId(),List.of(slot.getId()),"request-key-one");
   assertEquals(100000,a.getAmount());assertEquals(a.getId(),booking.prepare(club.getId(),List.of(slot.getId()),"request-key-one").getId());
