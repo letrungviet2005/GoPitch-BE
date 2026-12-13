@@ -3,10 +3,13 @@ package com.gopitch.GoPitch.util.error;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -18,11 +21,22 @@ import com.gopitch.GoPitch.domain.response.RestResponse;
 
 @RestControllerAdvice
 public class GlobalException {
+    private static final Logger log = LoggerFactory.getLogger(GlobalException.class);
+
+    @ExceptionHandler(JwtException.class)
+    public ResponseEntity<RestResponse<Object>> handleJwtException(JwtException ex) {
+        RestResponse<Object> res = new RestResponse<>();
+        res.setStatusCode(HttpStatus.UNAUTHORIZED.value());
+        res.setError("UNAUTHORIZED");
+        res.setMessage("Token không hợp lệ hoặc đã hết hạn.");
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(res);
+    }
 
     @ExceptionHandler(value = {
             Exception.class
     })
     public ResponseEntity<RestResponse<Object>> handleAllException(Exception ex) {
+        log.error("Unhandled exception", ex);
         RestResponse<Object> res = new RestResponse<Object>();
         res.setStatusCode(HttpStatus.INTERNAL_SERVER_ERROR.value());
         res.setError("Internal server error...");

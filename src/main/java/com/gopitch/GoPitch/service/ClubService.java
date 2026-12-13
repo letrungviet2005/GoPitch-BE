@@ -56,6 +56,29 @@ public class ClubService {
         response.setTimeEnd(club.getTimeEnd());
         response.setLatitude(club.getLatitude());
         response.setLongitude(club.getLongitude());
+        response.setSeedKey(club.getSeedKey());
+        response.setSport(club.getSport());
+        response.setCity(club.getCity());
+        response.setArea(club.getArea());
+        response.setSourceUrl(club.getSourceUrl());
+        response.setSecondSourceUrl(club.getSecondSourceUrl());
+        response.setCheckedOn(club.getCheckedOn());
+        response.setNotes(club.getNotes());
+        response.setListingType(club.getListingType());
+        response.setDemoData(club.isDemoData());
+        response.setOwnerVerified(club.isOwnerVerified());
+        response.setApprovalStatus(club.getApprovalStatus());
+        response.setPublishedVersion(club.getPublishedVersion());
+        response.setPendingRevisionStatus(club.getPendingRevisionStatus());
+        response.setRejectionReason(club.getRejectionReason());
+        response.setPublicHoursReference(club.getPublicHoursReference());
+        response.setPublicHoursStatus(club.getPublicHoursStatus());
+        response.setHoursSourceUrl(club.getHoursSourceUrl());
+        response.setGalleryReferenceUrl(club.getGalleryReferenceUrl());
+        response.setCandidatePhotoUrl(club.getCandidatePhotoUrl());
+        response.setPhotoPublicationStatus(club.getPhotoPublicationStatus());
+        response.setVenueDetailsReference(club.getVenueDetailsReference());
+        response.setBookingSetupStatus(club.getBookingSetupStatus());
 
         // 1. Map Pitch Prices
         if (club.getPitchPrices() != null) {
@@ -223,6 +246,7 @@ public class ClubService {
                 .orElseThrow(() -> new ResourceNotFoundException("Club not found with id: " + id));
 
         verifyClubOwnership(clubDB);
+        validateClub(requestDTO);
 
         clubDB.setName(requestDTO.getName());
         clubDB.setDescription(requestDTO.getDescription());
@@ -234,6 +258,7 @@ public class ClubService {
         clubDB.setTimeEnd(requestDTO.getTimeEnd());
         clubDB.setLatitude(requestDTO.getLatitude());
         clubDB.setLongitude(requestDTO.getLongitude());
+        clubDB.setOwnerEdited(true);
 
         clubDB.getImageClubs().clear();
         clubDB.getExtraServices().clear();
@@ -302,6 +327,9 @@ public class ClubService {
     public ClubResponseDTO getClubById(long id) throws ResourceNotFoundException {
         Club club = clubRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Club not found with id: " + id));
+        if (!club.isActive() || !"APPROVED".equals(club.getApprovalStatus())) {
+            throw new ResourceNotFoundException("Club not found with id: " + id);
+        }
         return convertToClubResponseDTO(club);
     }
 
@@ -325,13 +353,41 @@ public class ClubService {
 
     @Transactional(readOnly = true)
     public ResultPaginationDTO<ClubResponseDTO> fetchAllClubs(Pageable pageable, String name, Boolean active) {
+        return fetchAllClubs(pageable, name, active, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public ResultPaginationDTO<ClubResponseDTO> fetchAllClubs(
+            Pageable pageable, String name, Boolean active, String city, String sport) {
         Specification<Club> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
+            // Sân chưa duyệt không bao giờ xuất hiện ở trang công khai / tìm kiếm.
+            predicates.add(cb.equal(root.get("approvalStatus"), "APPROVED"));
+            predicates.add(cb.equal(root.get("active"), active == null ? Boolean.TRUE : active));
             if (name != null && !name.trim().isEmpty()) {
-                predicates.add(cb.like(cb.lower(root.get("name")), "%" + name.trim().toLowerCase() + "%"));
+                String pattern = "%" + name.trim().toLowerCase(java.util.Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("name")), pattern),
+                        cb.like(cb.lower(root.get("address")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("area"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("sport"), "")), pattern)
+                ));
             }
-            if (active != null) {
-                predicates.add(cb.equal(root.get("active"), active));
+            if (city != null && !city.trim().isEmpty()) {
+                predicates.add(cb.like(cb.lower(cb.coalesce(root.get("city"), "")),
+                        "%" + city.trim().toLowerCase(java.util.Locale.ROOT) + "%"));
+            }
+            if (sport != null && !sport.trim().isEmpty()) {
+                predicates.add(cb.like(cb.lower(cb.coalesce(root.get("sport"), "")),
+                        "%" + sport.trim().toLowerCase(java.util.Locale.ROOT) + "%"));
+            }
+            // Đưa Đà Nẵng lên đầu mặc định khi không lọc riêng thành phố.
+            if (query != null && Long.class != query.getResultType() && long.class != query.getResultType()) {
+                var daNangFirst = cb.selectCase()
+                        .when(cb.like(cb.lower(cb.coalesce(root.get("city"), "")), "%đà nẵng%"), 0)
+                        .when(cb.like(cb.lower(cb.coalesce(root.get("city"), "")), "%da nang%"), 0)
+                        .otherwise(1);
+                query.orderBy(cb.asc(daNangFirst), cb.asc(root.get("id")));
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
@@ -350,26 +406,9 @@ public class ClubService {
         return new ResultPaginationDTO<>(meta, clubDTOs);
     }
 
+    @Transactional(readOnly = true)
     public ResultPaginationDTO<ClubResponseDTO> searchClubs(String keyword, Pageable pageable) {
-        Page<Club> pageClubs = this.clubRepository.findByNameContainingIgnoreCase(keyword, pageable);
-
-        List<ClubResponseDTO> listDTO = pageClubs.getContent()
-                .stream()
-                .map(this::convertToClubResponseDTO)
-                .collect(Collectors.toList());
-
-        ResultPaginationDTO<ClubResponseDTO> rs = new ResultPaginationDTO<>();
-        ResultPaginationDTO.Meta mt = new ResultPaginationDTO.Meta();
-
-        mt.setPage(pageable.getPageNumber() + 1);
-        mt.setPageSize(pageable.getPageSize());
-        mt.setPages(pageClubs.getTotalPages());
-        mt.setTotal(pageClubs.getTotalElements());
-
-        rs.setMeta(mt);
-        rs.setResult(listDTO);
-
-        return rs;
+        return fetchAllClubs(pageable, keyword, true, null, null);
     }
 
     @Transactional(readOnly = true)

@@ -17,6 +17,9 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     java.util.Optional<User> lockById(Long id);
     Optional<User> findByEmail(String email);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = { "role", "role.permissions" })
+    Optional<User> findWithRoleAndPermissionsByEmail(String email);
+
     boolean existsByEmail(String email);
 
     boolean existsByEmailAndIdNot(String email, Long id);

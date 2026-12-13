@@ -34,25 +34,23 @@ public class ClubController {
     @GetMapping
     @ApiMessage("Fetch all clubs with pagination and filtering")
     public ResponseEntity<ResultPaginationDTO<ClubResponseDTO>> getAllClubs(
-            @PageableDefault(size = 9, page = 0) Pageable pageable, // Thêm mặc định ở đây
+            @PageableDefault(size = 9, page = 0) Pageable pageable,
             @RequestParam(name = "name", required = false) String name,
-            @RequestParam(name = "active", required = false) Boolean active) {
-        ResultPaginationDTO<ClubResponseDTO> result = clubService.fetchAllClubs(pageable, name, active);
+            @RequestParam(name = "active", required = false) Boolean active,
+            @RequestParam(name = "city", required = false) String city,
+            @RequestParam(name = "sport", required = false) String sport) {
+        ResultPaginationDTO<ClubResponseDTO> result = clubService.fetchAllClubs(pageable, name, active, city, sport);
         return ResponseEntity.ok(result);
     }
 
     @GetMapping("/search")
-    @ApiMessage("Search clubs by name")
+    @ApiMessage("Search clubs by keyword, city and sport")
     public ResponseEntity<ResultPaginationDTO<ClubResponseDTO>> searchClubs(
             @PageableDefault(size = 9, page = 0) Pageable pageable,
-            @RequestParam("keyword") String keyword) {
-
-        // Nếu keyword rỗng thì trả về tất cả hoặc danh sách trống tùy ông
-        if (keyword == null || keyword.trim().isEmpty()) {
-            return ResponseEntity.ok(this.clubService.fetchAllClubs(pageable, null, null));
-        }
-
-        ResultPaginationDTO<ClubResponseDTO> result = clubService.searchClubs(keyword, pageable);
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "city", required = false) String city,
+            @RequestParam(name = "sport", required = false) String sport) {
+        ResultPaginationDTO<ClubResponseDTO> result = clubService.fetchAllClubs(pageable, keyword, true, city, sport);
         return ResponseEntity.ok(result);
     }
 }

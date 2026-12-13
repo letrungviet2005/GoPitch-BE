@@ -10,7 +10,7 @@ public class InternalAIClient {
     private final RestTemplate http; private final String url,key;
     public InternalAIClient(@Value("${fourstars.ai.url:http://127.0.0.1:8000}") String url,@Value("${fourstars.ai.key:}") String key) {
         this.url=url;this.key=key;
-        var f=new org.springframework.http.client.SimpleClientHttpRequestFactory();f.setConnectTimeout(2000);f.setReadTimeout(5000);http=new RestTemplate(f);
+        var f=new org.springframework.http.client.SimpleClientHttpRequestFactory();f.setProxy(java.net.Proxy.NO_PROXY);f.setConnectTimeout(2000);f.setReadTimeout(5000);http=new RestTemplate(f);
     }
     @SuppressWarnings("unchecked")
     public Map<String,Object> call(String path,Object body) {

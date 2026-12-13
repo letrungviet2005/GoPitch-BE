@@ -10,11 +10,14 @@ import com.gopitch.GoPitch.domain.Club;
 import com.gopitch.GoPitch.domain.User;
 import com.gopitch.GoPitch.domain.UserInformation;
 import com.gopitch.GoPitch.domain.request.user.UpdateUserInformationRequestDTO;
+import com.gopitch.GoPitch.domain.response.club.ClubResponseDTO;
 import com.gopitch.GoPitch.domain.response.user.UserResponseDTO;
 import com.gopitch.GoPitch.repository.ClubRepository;
 import com.gopitch.GoPitch.repository.UserInformationRepository;
 import com.gopitch.GoPitch.repository.UserRepository;
 import com.gopitch.GoPitch.util.SecurityUtil;
+import com.gopitch.GoPitch.util.error.BadRequestException;
+import com.gopitch.GoPitch.util.error.PermissionException;
 import com.gopitch.GoPitch.util.error.ResourceNotFoundException;
 
 @Service
@@ -42,15 +45,55 @@ public class UserInformationService {
     }
 
     @Transactional(readOnly = true)
-    public List<Club> findNearbyClubs(long userId, double radiusKm) {
-        UserInformation info = userInfoRepository.findByUserId(userId)
+    public List<ClubResponseDTO> findNearbyClubsForCurrentUser(Long requestedUserId, double radiusKm) {
+        if (!Double.isFinite(radiusKm) || radiusKm <= 0 || radiusKm > 500) {
+            throw new BadRequestException("Bán kính tìm kiếm phải nằm trong khoảng (0, 500] km.");
+        }
+        String email = SecurityUtil.getCurrentUserLogin()
+                .orElseThrow(() -> new PermissionException("Chưa đăng nhập"));
+        User currentUser = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng"));
+        if (requestedUserId != null && !requestedUserId.equals(currentUser.getId())) {
+            throw new PermissionException("Bạn không có quyền truy cập thông tin vị trí của người dùng khác");
+        }
+
+        UserInformation info = userInfoRepository.findByUserId(currentUser.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin người dùng"));
 
         if (info.getLatitude() == null || info.getLongitude() == null) {
             throw new ResourceNotFoundException("Người dùng chưa cập nhật tọa độ.");
         }
 
-        return clubRepository.findNearestClubs(info.getLatitude(), info.getLongitude(), radiusKm);
+        return clubRepository.findNearestClubs(info.getLatitude(), info.getLongitude(), radiusKm)
+                .stream()
+                .filter(Club::isActive)
+                .map(this::toPublicClubDTO)
+                .collect(Collectors.toList());
+    }
+
+    private ClubResponseDTO toPublicClubDTO(Club club) {
+        ClubResponseDTO dto = new ClubResponseDTO();
+        dto.setId(club.getId());
+        dto.setName(club.getName());
+        dto.setDescription(club.getDescription());
+        dto.setAddress(club.getAddress());
+        dto.setPhoneNumber(club.getPhoneNumber());
+        dto.setImageAvatar(club.getImageAvatar());
+        dto.setActive(club.isActive());
+        dto.setTimeStart(club.getTimeStart());
+        dto.setTimeEnd(club.getTimeEnd());
+        dto.setLatitude(club.getLatitude());
+        dto.setLongitude(club.getLongitude());
+        if (club.getPitches() != null) {
+            dto.setPitches(club.getPitches().stream().map(p -> {
+                ClubResponseDTO.PitchDTO pDto = new ClubResponseDTO.PitchDTO();
+                pDto.setId(p.getId());
+                pDto.setName(p.getName());
+                pDto.setActive(p.isActive());
+                return pDto;
+            }).collect(Collectors.toList()));
+        }
+        return dto;
     }
 
     @Transactional

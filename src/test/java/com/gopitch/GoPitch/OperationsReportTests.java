@@ -51,7 +51,7 @@ class OperationsReportTests {
     @AfterEach void clearAuthentication() { SecurityContextHolder.clearContext(); }
 
     @Test void ownerReportFiltersDatesOwnershipAndConflictStateInDatabase() {
-        assertEquals(List.of(last.getId(), first.getId()), bills.findForOwnerReport(owner.getId(), "2026-11-05", "2026-11-07").stream().map(Bill::getId).toList());
+        assertEquals(List.of(last.getId(), first.getId()), bills.findForOwnerReport(owner.getId(), LocalDate.parse("2026-11-05").atStartOfDay(), LocalDate.parse("2026-11-07").atStartOfDay()).stream().map(Bill::getId).toList());
         var report = controller.report(LocalDate.parse("2026-11-05"), LocalDate.parse("2026-11-06"));
         assertEquals(Set.of("transactions", "daily", "total", "paidCount", "conflicts"), report.keySet());
         assertEquals(100.0, report.get("total")); assertEquals(1L, report.get("paidCount"));
@@ -63,7 +63,7 @@ class OperationsReportTests {
     @Test void adminReportIncludesAllOwnersButExcludesDatesOutsideRange() {
         Role admin = new Role(); admin.setName("ADMIN"); em.persist(admin);
         em.find(User.class, owner.getId()).setRole(admin); em.flush();
-        assertEquals(List.of(foreign.getId(), last.getId(), first.getId()), bills.findForAdminReport("2026-11-05", "2026-11-07").stream().map(Bill::getId).toList());
+        assertEquals(List.of(foreign.getId(), last.getId(), first.getId()), bills.findForAdminReport(LocalDate.parse("2026-11-05").atStartOfDay(), LocalDate.parse("2026-11-07").atStartOfDay()).stream().map(Bill::getId).toList());
         var report = controller.report(LocalDate.parse("2026-11-05"), LocalDate.parse("2026-11-06"));
         assertEquals(300.0, report.get("total")); assertEquals(2L, report.get("paidCount"));
         assertEquals(3, ((List<?>) report.get("transactions")).size());
@@ -85,7 +85,7 @@ class OperationsReportTests {
         Club c = new Club(); c.setName("Test club"); c.setAddress("Test address"); c.setPhoneNumber("0900000000"); c.setUser(user); em.persist(c); return c;
     }
     private Bill bill(Club club, String date, boolean paid, double price) {
-        Bill b = new Bill(); b.setUser(owner); b.setClub(club); b.setCreatedAt(date); b.setStatus(paid); b.setPrice(price); b.setPlaceds(new ArrayList<>()); em.persist(b); return b;
+        Bill b = new Bill(); b.setUser(owner); b.setClub(club); b.setCreatedAt(java.time.LocalDateTime.parse(date)); b.setStatus(paid); b.setPrice(price); b.setPlaceds(new ArrayList<>()); em.persist(b); return b;
     }
     private PaymentOrder order(Club club, String state) {
         PaymentOrder o = new PaymentOrder(); o.setUser(owner); o.setClub(club); o.setState(state); o.setCalendarIds("1"); o.setAmount(100); o.setRequestKey(UUID.randomUUID().toString()); em.persist(o); return o;

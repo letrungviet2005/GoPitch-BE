@@ -115,6 +115,14 @@ public class UserService implements UserDetailsService {
             .orElseThrow(() -> new ResourceNotFoundException("Default USER role missing"));
         newUser.setRole(assignedRole);
 
+        if (registerDTO.getPhoneNumber() != null && !registerDTO.getPhoneNumber().isBlank()) {
+            com.gopitch.GoPitch.domain.UserInformation info = new com.gopitch.GoPitch.domain.UserInformation();
+            info.setUser(newUser);
+            info.setFullName(registerDTO.getName());
+            info.setPhoneNumber(registerDTO.getPhoneNumber().trim());
+            newUser.setUserInformation(info);
+        }
+
         User savedUser = userRepository.save(newUser);
 
         return convertToUserResponseDTO(savedUser);

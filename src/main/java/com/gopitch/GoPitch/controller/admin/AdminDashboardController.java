@@ -32,15 +32,14 @@ public class AdminDashboardController {
     @GetMapping("/metrics")
     @ApiMessage("Fetch admin dashboard metrics")
     public ResponseEntity<Map<String, Object>> getMetrics() {
-        double revenue = billRepository.findAll().stream()
-                .filter(bill -> bill.isStatus())
-                .mapToDouble(bill -> bill.getPrice())
-                .sum();
+        var summary = billRepository.getRevenueSummary();
+        double revenue = summary == null || summary.getTotal() == null ? 0.0 : summary.getTotal();
+        long billCount = summary == null || summary.getCount() == null ? 0L : summary.getCount();
 
         return ResponseEntity.ok(Map.of(
                 "users", userRepository.count(),
                 "clubs", clubRepository.count(),
-                "bills", billRepository.count(),
+                "bills", billCount,
                 "revenue", revenue));
     }
 }

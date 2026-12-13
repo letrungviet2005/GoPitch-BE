@@ -31,7 +31,11 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.CascadeType;
 
 @Entity
-@Table(name = "bills")
+@Table(name = "bills", indexes = {
+        @jakarta.persistence.Index(name = "idx_bills_created_at", columnList = "created_at"),
+        @jakarta.persistence.Index(name = "idx_bills_club_id", columnList = "club_id"),
+        @jakarta.persistence.Index(name = "idx_bills_user_id", columnList = "user_id")
+})
 @Getter
 @Setter
 @NoArgsConstructor
@@ -44,7 +48,7 @@ public class Bill {
     private boolean status = false;
 
     @Column(name = "created_at")
-    private String createdAt;
+    private LocalDateTime createdAt;
 
     @Column(name = "price")
     private double price;

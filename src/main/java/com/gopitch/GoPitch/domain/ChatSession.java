@@ -6,6 +6,8 @@ import java.time.Instant;
 public class ChatSession {
     @Id @Column(length=36) private String id;
     private long userId;
+    @Column(name = "guest_session_id", length = 64)
+    private String guestSessionId;
     private Instant expiresAt;
     @Lob private String contextJson="{}";
     @Lob private String optionsJson="[]";

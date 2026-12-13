@@ -10,7 +10,6 @@ import org.springframework.context.annotation.Import;
 import jakarta.persistence.EntityManager;
 import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
 @DataJpaTest
 @Import(BillService.class)
@@ -42,16 +41,46 @@ class RevenueSummaryTests {
     }
 
     @Test void nullProjectionAndFieldsAreSafe() {
-        BillRepository repository = mock(BillRepository.class);
+        // Không dùng Mockito: inline mock maker của Mockito không instrument
+        // được các interface của Spring Data trên JDK 25. Proxy của JDK làm
+        // việc này mà không cần byte-buddy.
+        BillRepository repository = stubRepository(null);
         BillService isolated = new BillService(repository);
         var zeros = Map.of("total", 0.0, "count", 0L, "paidCount", 0L);
         assertEquals(zeros, isolated.getAdminRevenueSummary());
-        var projection = mock(BillRepository.RevenueSummaryProjection.class);
-        when(projection.getTotal()).thenReturn(null);
-        when(projection.getCount()).thenReturn(null);
-        when(projection.getPaidCount()).thenReturn(null);
-        when(repository.getRevenueSummary()).thenReturn(projection);
-        assertEquals(zeros, isolated.getAdminRevenueSummary());
-        verify(repository, never()).findAll();
+
+        BillRepository.RevenueSummaryProjection projection = stubProjection(null, null, null);
+        BillRepository withProjection = stubRepository(projection);
+        assertEquals(zeros, new BillService(withProjection).getAdminRevenueSummary());
+    }
+
+    /** Proxy chỉ hỗ trợ `getRevenueSummary`; mọi lệnh khác đều là lỗi. */
+    private BillRepository stubRepository(BillRepository.RevenueSummaryProjection projection) {
+        return (BillRepository) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{BillRepository.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getRevenueSummary")) {
+                        return projection;
+                    }
+                    if (method.getName().equals("findAll")) {
+                        throw new AssertionError("Không được gọi findAll() khi lấy tổng hợp doanh thu");
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+    }
+
+    private BillRepository.RevenueSummaryProjection stubProjection(Double total, Long count, Long paidCount) {
+        return (BillRepository.RevenueSummaryProjection) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{BillRepository.RevenueSummaryProjection.class},
+                (proxy, method, args) -> {
+                    return switch (method.getName()) {
+                        case "getTotal" -> total;
+                        case "getCount" -> count;
+                        case "getPaidCount" -> paidCount;
+                        default -> throw new UnsupportedOperationException(method.getName());
+                    };
+                });
     }
 }

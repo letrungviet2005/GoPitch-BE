@@ -37,6 +37,29 @@ public class BillService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Lịch sử đặt sân có phân trang — app mobile chỉ tải từng trang để tránh
+     * payload rất lớn khi người dùng đặt nhiều.
+     */
+    @Transactional(readOnly = true)
+    public ResultPaginationDTO<BillResponseDTO> getMyHistoryPaged(Pageable pageable) {
+        String email = SecurityUtil.getCurrentUserLogin()
+                .orElseThrow(() -> new PermissionException("Chưa đăng nhập"));
+
+        Page<Bill> page = billRepository.findByUserEmailOrderByCreatedAtDesc(email, pageable);
+        List<BillResponseDTO> bills = page.getContent().stream()
+                .map(this::toBillResponseDTO)
+                .collect(Collectors.toList());
+
+        ResultPaginationDTO.Meta meta = new ResultPaginationDTO.Meta(
+                page.getNumber() + 1,
+                page.getSize(),
+                page.getTotalPages(),
+                page.getTotalElements());
+
+        return new ResultPaginationDTO<>(meta, bills);
+    }
+
     @Transactional(readOnly = true)
     public BillResponseDTO getBillDetail(long id) {
         String email = SecurityUtil.getCurrentUserLogin()
@@ -85,7 +108,7 @@ public class BillService {
         BillResponseDTO dto = new BillResponseDTO();
         dto.setId(bill.getId());
         dto.setPrice(bill.getPrice());
-        dto.setCreatedAt(bill.getCreatedAt());
+        dto.setCreatedAt(bill.getCreatedAt() != null ? bill.getCreatedAt().toString() : null);
         dto.setOrderCode(bill.getOrderCode());
         dto.setStatus(bill.isStatus());
         if (bill.getUser() != null) {

@@ -46,6 +46,9 @@ public class AuthController {
     private final SecurityUtil securityUtil;
     private final UserService userService;
     private final PasswordEncoder passwordEncoder;
+    private final com.gopitch.GoPitch.repository.UserRepository userRepository;
+    private final com.gopitch.GoPitch.repository.PasswordResetTokenRepository resetTokenRepository;
+    private final com.gopitch.GoPitch.service.NotificationService notificationService;
 
     @Value("${fourstars.jwt.refresh-token-validity-in-seconds}")
     private long refreshTokenExpiration;
@@ -56,18 +59,26 @@ public class AuthController {
             AuthenticationManager authenticationManager,
             SecurityUtil securityUtil,
             UserService userService,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            com.gopitch.GoPitch.repository.UserRepository userRepository,
+            com.gopitch.GoPitch.repository.PasswordResetTokenRepository resetTokenRepository,
+            com.gopitch.GoPitch.service.NotificationService notificationService) {
         this.authenticationManagerBuilder = authenticationManagerBuilder;
         this.authenticationManager = authenticationManager;
         this.securityUtil = securityUtil;
         this.userService = userService;
         this.passwordEncoder = passwordEncoder;
+        this.userRepository = userRepository;
+        this.resetTokenRepository = resetTokenRepository;
+        this.notificationService = notificationService;
     }
 
     @PostMapping("/auth/login")
     @ApiMessage("Authenticate user and get tokens")
 
-    public ResponseEntity<ResLoginDTO> login(@Valid @RequestBody ReqLoginDTO loginDTO) {
+    public ResponseEntity<ResLoginDTO> login(
+            @Valid @RequestBody ReqLoginDTO loginDTO,
+            @org.springframework.web.bind.annotation.RequestHeader(name = "X-Client-Type", required = false) String clientType) {
         UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(
                 loginDTO.getUsername(), loginDTO.getPassword());
 
@@ -105,6 +116,9 @@ public class AuthController {
 
         String refreshToken = this.securityUtil.createRefreshToken(loginDTO.getUsername(), res);
         this.userService.updateUserToken(refreshToken, loginDTO.getUsername());
+        if ("mobile".equalsIgnoreCase(clientType)) {
+            res.setRefreshToken(refreshToken);
+        }
 
         ResponseCookie resCookies = ResponseCookie
                 .from("refresh_token", refreshToken)
@@ -146,20 +160,30 @@ public class AuthController {
     }
 
     @PostMapping("/auth/refresh")
-    @ApiMessage("Refresh access token using refresh token from cookie")
+    @ApiMessage("Refresh access token using refresh token from cookie or mobile payload")
     public ResponseEntity<ResLoginDTO> getRefreshToken(
-            @CookieValue(name = "refresh_token", required = false) String refreshTokenFromCookie)
-
+            @CookieValue(name = "refresh_token", required = false) String refreshTokenFromCookie,
+            @org.springframework.web.bind.annotation.RequestHeader(name = "X-Refresh-Token", required = false) String refreshTokenFromHeader,
+            @org.springframework.web.bind.annotation.RequestHeader(name = "X-Client-Type", required = false) String clientType,
+            @RequestBody(required = false) java.util.Map<String, String> body)
             throws BadRequestException, ResourceNotFoundException {
 
-        if (refreshTokenFromCookie == null || refreshTokenFromCookie.isEmpty()
-                || "error".equals(refreshTokenFromCookie)) {
-            throw new BadRequestException("Refresh token is missing from cookie.");
+        String tokenToUse = refreshTokenFromCookie;
+        if ((tokenToUse == null || tokenToUse.isBlank() || "error".equals(tokenToUse))
+                && body != null && body.get("refreshToken") != null && !body.get("refreshToken").isBlank()) {
+            tokenToUse = body.get("refreshToken");
         }
-        Jwt decodedToken = this.securityUtil.checkValidRefreshToken(refreshTokenFromCookie);
+        if ((tokenToUse == null || tokenToUse.isBlank() || "error".equals(tokenToUse))
+                && refreshTokenFromHeader != null && !refreshTokenFromHeader.isBlank()) {
+            tokenToUse = refreshTokenFromHeader;
+        }
+        if (tokenToUse == null || tokenToUse.isBlank() || "error".equals(tokenToUse)) {
+            throw new BadRequestException("Refresh token is missing.");
+        }
+        Jwt decodedToken = this.securityUtil.checkValidRefreshToken(tokenToUse);
         String email = decodedToken.getSubject();
 
-        User currentUserDB = this.userService.getUserByRefreshTokenAndEmail(refreshTokenFromCookie, email);
+        User currentUserDB = this.userService.getUserByRefreshTokenAndEmail(tokenToUse, email);
 
         if (currentUserDB == null || !currentUserDB.isActive()) {
             throw new ResourceNotFoundException("Invalid refresh token or user mismatch.");
@@ -185,6 +209,9 @@ public class AuthController {
 
         String newRefreshToken = this.securityUtil.createRefreshToken(email, res);
         this.userService.updateUserToken(newRefreshToken, email);
+        if ("mobile".equalsIgnoreCase(clientType) || (body != null && body.containsKey("refreshToken"))) {
+            res.setRefreshToken(newRefreshToken);
+        }
 
         ResponseCookie newResCookies = ResponseCookie
                 .from("refresh_token", newRefreshToken)
@@ -228,5 +255,74 @@ public class AuthController {
             throws DuplicateResourceException, ResourceNotFoundException {
         UserResponseDTO newUserInfo = this.userService.registerNewUser(registerDTO);
         return ResponseEntity.status(HttpStatus.CREATED).body(newUserInfo);
+    }
+
+    public record ChangePasswordReq(String currentPassword, String newPassword) {}
+    public record ForgotPasswordReq(String email) {}
+    public record ResetPasswordReq(String token, String newPassword) {}
+
+    @PostMapping("/auth/change-password")
+    @ApiMessage("Change password for current user")
+    public ResponseEntity<java.util.Map<String, String>> changePassword(@RequestBody ChangePasswordReq req) {
+        String email = SecurityUtil.getCurrentUserLogin()
+                .orElseThrow(() -> new BadRequestException("Chưa đăng nhập"));
+        if (req == null || req.currentPassword() == null || req.newPassword() == null
+                || req.newPassword().length() < 8) {
+            throw new BadRequestException("Mật khẩu mới phải có ít nhất 8 ký tự");
+        }
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng"));
+        if (!passwordEncoder.matches(req.currentPassword(), user.getPassword())) {
+            throw new BadRequestException("Mật khẩu hiện tại không đúng");
+        }
+        user.setPassword(passwordEncoder.encode(req.newPassword()));
+        user.setRefreshToken(null);
+        userRepository.save(user);
+        return ResponseEntity.ok(java.util.Map.of("message", "Đổi mật khẩu thành công"));
+    }
+
+    @PostMapping("/auth/forgot-password")
+    @ApiMessage("Request password reset token")
+    public ResponseEntity<java.util.Map<String, String>> forgotPassword(@RequestBody ForgotPasswordReq req) {
+        if (req == null || req.email() == null || req.email().isBlank()) {
+            throw new BadRequestException("Email là bắt buộc");
+        }
+        userRepository.findByEmail(req.email().trim()).ifPresent(user -> {
+            if (!user.isActive()) {
+                return;
+            }
+            var tokenEntity = new com.gopitch.GoPitch.domain.PasswordResetToken();
+            String rawToken = java.util.UUID.randomUUID().toString().replace("-", "");
+            tokenEntity.setToken(rawToken);
+            tokenEntity.setUser(user);
+            tokenEntity.setExpiresAt(java.time.Instant.now().plusSeconds(900));
+            tokenEntity.setUsed(false);
+            resetTokenRepository.save(tokenEntity);
+            notificationService.sendPasswordReset(user.getEmail(), rawToken);
+        });
+        // Trả thông điệp trung tính để chống dò email (account enumeration).
+        return ResponseEntity.ok(java.util.Map.of(
+                "message", "Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi."));
+    }
+
+    @PostMapping("/auth/reset-password")
+    @ApiMessage("Reset password using one-time token")
+    public ResponseEntity<java.util.Map<String, String>> resetPassword(@RequestBody ResetPasswordReq req) {
+        if (req == null || req.token() == null || req.token().isBlank()
+                || req.newPassword() == null || req.newPassword().length() < 8) {
+            throw new BadRequestException("Token hợp lệ và mật khẩu mới tối thiểu 8 ký tự là bắt buộc");
+        }
+        var resetToken = resetTokenRepository.findByToken(req.token().trim())
+                .orElseThrow(() -> new BadRequestException("Token đặt lại mật khẩu không hợp lệ"));
+        if (resetToken.isUsed() || resetToken.getExpiresAt().isBefore(java.time.Instant.now())) {
+            throw new BadRequestException("Token đặt lại mật khẩu đã hết hạn hoặc đã sử dụng");
+        }
+        User user = resetToken.getUser();
+        user.setPassword(passwordEncoder.encode(req.newPassword()));
+        user.setRefreshToken(null);
+        userRepository.save(user);
+        resetToken.setUsed(true);
+        resetTokenRepository.save(resetToken);
+        return ResponseEntity.ok(java.util.Map.of("message", "Đặt lại mật khẩu thành công"));
     }
 }

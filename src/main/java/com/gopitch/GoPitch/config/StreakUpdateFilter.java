@@ -43,18 +43,37 @@ public class StreakUpdateFilter extends OncePerRequestFilter {
 
         var email = SecurityUtil.getCurrentUserLogin();
         if (email.isPresent()) {
-            var current = userRepository.findByEmail(email.get());
+            var current = userRepository.findWithRoleAndPermissionsByEmail(email.get());
             if (current.isEmpty() || !current.get().isActive()) {
-                response.sendError(401, "Account unavailable"); return;
+                response.sendError(401, "Account unavailable");
+                return;
             }
-            // Resolve current role on every request: role changes revoke old JWT privileges.
+            // Resolve current role & permissions strictly from DB on every request
+            // so role downgrades or permission revocations take effect immediately.
             var user = current.get();
             var role = user.getRole();
-            var authorities = role == null || !role.isActive() ? java.util.List.<org.springframework.security.core.GrantedAuthority>of()
-                : java.util.List.<org.springframework.security.core.GrantedAuthority>of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role.getName().toUpperCase(java.util.Locale.ROOT)));
             var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
-                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(auth.getPrincipal(), null, authorities));
+            java.util.Set<org.springframework.security.core.GrantedAuthority> authorities =
+                new java.util.LinkedHashSet<>();
+            if (role != null && role.isActive()) {
+                if (role.getName() != null && !role.getName().isBlank()) {
+                    authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                            "ROLE_" + role.getName().toUpperCase(java.util.Locale.ROOT)));
+                }
+                if (role.getPermissions() != null) {
+                    for (var permission : role.getPermissions()) {
+                        if (permission != null && permission.getName() != null && !permission.getName().isBlank()) {
+                            authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                                    permission.getName()));
+                        }
+                    }
+                }
+            }
+            if (auth != null) {
+                org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                    new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                            auth.getPrincipal(), null, authorities));
+            }
             streakService.updateUserStreak(user);
         }
 

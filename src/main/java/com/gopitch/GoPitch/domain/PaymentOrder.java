@@ -17,4 +17,6 @@ public class PaymentOrder {
     private Instant createdAt = Instant.now();
     private Instant expiresAt = Instant.now().plusSeconds(900);
     private Long billId;
+    @Column(name = "refund_reference", length = 120) private String refundReference;
+    @Column(name = "refunded_at") private Instant refundedAt;
 }

@@ -37,20 +37,30 @@ public class PaymentService {
         factory.setConnectTimeout(5000);factory.setReadTimeout(10000);restTemplate=new RestTemplate(factory);
     }
 
-    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> createPaymentLink(long clubId, List<Long> calendarIds, String key) {
-        validatePayOSConfig();
+        if (!payOSProperties.isMock()) {
+            validatePayOSConfig();
+        }
 
-        var order=booking.prepare(clubId, calendarIds, key);
-        order=orders.lockById(order.getId()).orElseThrow();
-        if(order.getCheckoutUrl()!=null || !order.getState().equals("PENDING")) return booking.result(order);
-        if(order.getExpiresAt().isBefore(java.time.Instant.now())) throw new BadRequestException("Đơn đã hết hạn, hãy tạo yêu cầu mới");
-        long orderCode=order.getId();
-        int amount=Math.toIntExact(order.getAmount());
+        // Bước 1 (DB tx ngắn): tạo/lấy PaymentOrder và giữ slot hold 15 phút.
+        var prepared = booking.prepare(clubId, calendarIds, key);
+        var order = booking.getAndCheckBeforeExternalCheckout(prepared.getId());
+        if (order.getCheckoutUrl() != null || !"PENDING".equals(order.getState())) {
+            return booking.result(order);
+        }
+
+        long orderCode = order.getId();
+        int amount = Math.toIntExact(order.getAmount());
         String description = "GO-PITCH " + orderCode;
         String returnUrl = payOSProperties.getReturnUrl();
         String cancelUrl = payOSProperties.getCancelUrl();
 
+        if (payOSProperties.isMock()) {
+            // Dev/local: trang thanh toán nội bộ, không gọi PayOS thật.
+            return booking.saveCheckoutUrl(orderCode, mockCheckoutUrl(orderCode, amount, description));
+        }
+
+        // Bước 2 (NGOÀI DB transaction — không giữ DB lock khi gọi HTTP PayOS).
         String signatureData = "amount=" + amount + "&cancelUrl=" + cancelUrl + "&description=" + description
                 + "&orderCode=" + orderCode + "&returnUrl=" + returnUrl;
         String signature = hmacSha256(payOSProperties.getChecksumKey(), signatureData);
@@ -65,42 +75,68 @@ public class PaymentService {
         requestBody.put("expiredAt", order.getExpiresAt().getEpochSecond());
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, payOSHeaders());
-        ResponseEntity<Map> response = restTemplate.postForEntity(
-                "https://api-merchant.payos.vn/v2/payment-requests", entity, Map.class);
+        ResponseEntity<Map> response;
+        try {
+            response = restTemplate.postForEntity(
+                    "https://api-merchant.payos.vn/v2/payment-requests", entity, Map.class);
+        } catch (Exception ex) {
+            throw new BadRequestException("Không thể kết nối cổng thanh toán PayOS, vui lòng thử lại với cùng yêu cầu.");
+        }
 
         Object data = response.getBody() != null ? response.getBody().get("data") : null;
-        if (data instanceof Map<?, ?> dataMap) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> result = new HashMap<>((Map<String, Object>) dataMap);
-            result.put("orderCode", orderCode);
-            order.setCheckoutUrl(String.valueOf(result.get("checkoutUrl")));
-            orders.save(order);
-            return booking.result(order);
+        if (data instanceof Map<?, ?> dataMap && dataMap.get("checkoutUrl") != null) {
+            String checkoutUrl = String.valueOf(dataMap.get("checkoutUrl"));
+            // Bước 3 (DB tx ngắn): lưu checkoutUrl.
+            return booking.saveCheckoutUrl(orderCode, checkoutUrl);
         }
         throw new BadRequestException("Không thể tạo link thanh toán PayOS.");
     }
 
-    @org.springframework.transaction.annotation.Transactional
-    public Map<String,Object> confirmPayment(long orderCode) {
-        var order=booking.owned(orderCode);
-        order=orders.lockById(orderCode).orElseThrow();
-        if(!List.of("PENDING", "PROCESSING").contains(order.getState())) return booking.result(order);
-        validatePayOSConfig();
-        ResponseEntity<Map> response=restTemplate.exchange("https://api-merchant.payos.vn/v2/payment-requests/"+orderCode,
-            HttpMethod.GET,new HttpEntity<>(payOSHeaders()),Map.class);
-        if(response.getBody()==null || !(response.getBody().get("data") instanceof Map<?,?> data)) throw new BadRequestException("Không lấy được trạng thái thanh toán");
-        if(!String.valueOf(orderCode).equals(String.valueOf(data.get("orderCode")))) throw new BadRequestException("Sai mã đơn hàng");
-        if(!"PAID".equals(data.get("status"))) {
-            if (!(data.get("status") instanceof String status) || status.isBlank())
-                throw new BadRequestException("Không lấy được trạng thái thanh toán");
-            order.setState(status);
-            orders.save(order);
+    /** URL trang thanh toán nội bộ (chỉ dùng khi PAYOS_MOCK=true). */
+    private String mockCheckoutUrl(long orderCode, int amount, String description) {
+        String base = payOSProperties.getMockBaseUrl() + "/api/v1/payment/mock/checkout";
+        return base + "?orderCode=" + orderCode + "&amount=" + amount + "&description="
+                + java.net.URLEncoder.encode(description, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    public Map<String, Object> confirmPayment(long orderCode) {
+        var order = booking.owned(orderCode);
+        if (!List.of("PENDING", "PROCESSING").contains(order.getState())) {
             return booking.result(order);
         }
-        return booking.settle(orderCode,Long.parseLong(data.get("amountPaid").toString()));
+        if (payOSProperties.isMock()) {
+            // Dev/local: coi như đã thanh toán thành công để kiểm chứng trọn luồng.
+            return booking.settle(orderCode, order.getAmount());
+        }
+        validatePayOSConfig();
+        // Gọi PayOS HTTP NGOÀI DB transaction để không giữ DB lock khi mạng chậm.
+        ResponseEntity<Map> response;
+        try {
+            response = restTemplate.exchange(
+                    "https://api-merchant.payos.vn/v2/payment-requests/" + orderCode,
+                    HttpMethod.GET,
+                    new HttpEntity<>(payOSHeaders()),
+                    Map.class);
+        } catch (Exception ex) {
+            throw new BadRequestException("Không thể kết nối PayOS để xác minh trạng thái thanh toán.");
+        }
+        if (response.getBody() == null || !(response.getBody().get("data") instanceof Map<?, ?> data)) {
+            throw new BadRequestException("Không lấy được trạng thái thanh toán");
+        }
+        if (!String.valueOf(orderCode).equals(String.valueOf(data.get("orderCode")))) {
+            throw new BadRequestException("Sai mã đơn hàng");
+        }
+        if (!"PAID".equals(data.get("status"))) {
+            if (!(data.get("status") instanceof String status) || status.isBlank()) {
+                throw new BadRequestException("Không lấy được trạng thái thanh toán");
+            }
+            return booking.markExternalState(orderCode, status);
+        }
+        return booking.settle(orderCode, Long.parseLong(data.get("amountPaid").toString()));
     }
 
     public void handleWebhook(Map<String,Object> payload) {
+        if (payOSProperties.isMock()) return;
         validatePayOSConfig();
         vn.payos.type.WebhookData verified;
         try {

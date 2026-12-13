@@ -1,10 +1,13 @@
 package com.gopitch.GoPitch.repository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import com.gopitch.GoPitch.domain.Bill;
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Repository
@@ -22,14 +25,16 @@ public interface BillRepository extends JpaRepository<Bill, Long> {
             "FROM Bill b")
     RevenueSummaryProjection getRevenueSummary();
 
-    @Query("SELECT b FROM Bill b WHERE b.createdAt >= :fromStr AND b.createdAt < :nextDayStr ORDER BY b.id DESC")
-    List<Bill> findForAdminReport(@Param("fromStr") String fromStr, @Param("nextDayStr") String nextDayStr);
+    @Query("SELECT b FROM Bill b JOIN FETCH b.club c JOIN FETCH c.user WHERE b.createdAt >= :from AND b.createdAt < :nextDay ORDER BY b.id DESC")
+    List<Bill> findForAdminReport(@Param("from") LocalDateTime from, @Param("nextDay") LocalDateTime nextDay);
 
-    @Query("SELECT b FROM Bill b WHERE b.club.user.id = :ownerId AND b.createdAt >= :fromStr AND b.createdAt < :nextDayStr ORDER BY b.id DESC")
-    List<Bill> findForOwnerReport(@Param("ownerId") Long ownerId, @Param("fromStr") String fromStr,
-                                @Param("nextDayStr") String nextDayStr);
+    @Query("SELECT b FROM Bill b JOIN FETCH b.club c JOIN FETCH c.user WHERE c.user.id = :ownerId AND b.createdAt >= :from AND b.createdAt < :nextDay ORDER BY b.id DESC")
+    List<Bill> findForOwnerReport(@Param("ownerId") Long ownerId, @Param("from") LocalDateTime from,
+                                @Param("nextDay") LocalDateTime nextDay);
 
     List<Bill> findByUserEmailOrderByCreatedAtDesc(String email);
+
+    Page<Bill> findByUserEmailOrderByCreatedAtDesc(String email, Pageable pageable);
 
     boolean existsByOrderCode(Long orderCode);
 }

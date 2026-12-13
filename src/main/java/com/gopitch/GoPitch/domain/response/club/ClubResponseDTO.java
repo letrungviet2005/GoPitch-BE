@@ -56,4 +56,27 @@ public class ClubResponseDTO {
 
     private Double latitude;
     private Double longitude;
+    private String seedKey;
+    private String sport;
+    private String city;
+    private String area;
+    private String sourceUrl;
+    private String secondSourceUrl;
+    private String checkedOn;
+    private String notes;
+    private String listingType;
+    private boolean demoData;
+    private boolean ownerVerified;
+    private String approvalStatus;
+    private int publishedVersion;
+    private String pendingRevisionStatus;
+    private String rejectionReason;
+    private String publicHoursReference;
+    private String publicHoursStatus;
+    private String hoursSourceUrl;
+    private String galleryReferenceUrl;
+    private String candidatePhotoUrl;
+    private String photoPublicationStatus;
+    private String venueDetailsReference;
+    private String bookingSetupStatus;
 }
