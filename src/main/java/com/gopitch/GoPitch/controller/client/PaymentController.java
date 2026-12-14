@@ -15,6 +15,8 @@ public class PaymentController {
     public Map<String,Object> create(@Valid @RequestBody Create r,@RequestHeader("Idempotency-Key") String key){return payments.createPaymentLink(r.clubId(),r.calendarIds(),key);}
     @PostMapping("/confirm-payment")
     public Map<String,Object> confirm(@Valid @RequestBody Confirm r){return payments.confirmPayment(r.orderCode());}
+    @GetMapping("/orders/my")
+    public List<Map<String,Object>> myOrders(){return booking.myOrders();}
     @GetMapping("/orders/{orderCode}")
     public Map<String,Object> orderStatus(@PathVariable @Positive long orderCode){return booking.result(booking.owned(orderCode));}
     @PostMapping("/quote")

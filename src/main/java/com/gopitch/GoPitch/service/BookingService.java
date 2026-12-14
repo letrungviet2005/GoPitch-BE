@@ -82,8 +82,14 @@ public class BookingService {
         this.notifications = notifications;
     }
 
+    private static volatile java.time.Clock clock = java.time.Clock.system(ZoneId.of("Asia/Ho_Chi_Minh"));
+
+    public static void setClockForTest(java.time.Clock customClock) {
+        clock = customClock == null ? java.time.Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")) : customClock;
+    }
+
     public static LocalDateTime now() {
-        return LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        return LocalDateTime.now(clock);
     }
 
     public User currentUser() {
@@ -278,10 +284,27 @@ public class BookingService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Map<String, Object> saveCheckoutUrl(long orderId, String checkoutUrl) {
+        return saveCheckoutDetails(orderId, checkoutUrl, null, null, null, null, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Map<String, Object> saveCheckoutDetails(
+            long orderId,
+            String checkoutUrl,
+            String qrCode,
+            String accountName,
+            String accountNumber,
+            String bin,
+            String paymentLinkId) {
         PaymentOrder order = orders.lockById(orderId)
                 .orElseThrow(() -> new BadRequestException("Đơn hàng không tồn tại"));
         if (order.getCheckoutUrl() == null && "PENDING".equals(order.getState())) {
             order.setCheckoutUrl(checkoutUrl);
+            if (qrCode != null && !qrCode.isBlank()) order.setQrCode(qrCode);
+            if (accountName != null && !accountName.isBlank()) order.setAccountName(accountName);
+            if (accountNumber != null && !accountNumber.isBlank()) order.setAccountNumber(accountNumber);
+            if (bin != null && !bin.isBlank()) order.setBin(bin);
+            if (paymentLinkId != null && !paymentLinkId.isBlank()) order.setPaymentLinkId(paymentLinkId);
             orders.save(order);
         }
         return result(order);
@@ -482,9 +505,63 @@ public class BookingService {
         r.put("expiresAt", o.getExpiresAt());
         r.put("billId", o.getBillId());
         r.put("checkoutUrl", o.getCheckoutUrl());
+        if (o.getQrCode() != null) r.put("qrCode", o.getQrCode());
+        if (o.getAccountName() != null) r.put("accountName", o.getAccountName());
+        if (o.getAccountNumber() != null) r.put("accountNumber", o.getAccountNumber());
+        if (o.getBin() != null) r.put("bin", o.getBin());
+        if (o.getPaymentLinkId() != null) r.put("paymentLinkId", o.getPaymentLinkId());
         if (o.getRefundReference() != null) {
             r.put("refundReference", o.getRefundReference());
             r.put("refundedAt", o.getRefundedAt());
+        }
+        return r;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> myOrders() {
+        User u = currentUser();
+        Instant nowInstant = Instant.now();
+        return orders.findByUserIdOrderByCreatedAtDesc(u.getId()).stream()
+                .map(o -> toOrderSummary(o, nowInstant))
+                .toList();
+    }
+
+    private Map<String, Object> toOrderSummary(PaymentOrder o, Instant nowInstant) {
+        Map<String, Object> r = result(o);
+        boolean isPending = "PENDING".equals(o.getState()) || "PROCESSING".equals(o.getState());
+        boolean isExpiredHold = isPending && o.getExpiresAt() != null && !o.getExpiresAt().isAfter(nowInstant);
+        String effectiveState = isExpiredHold ? "EXPIRED" : o.getState();
+        r.put("state", effectiveState);
+        r.put("rawState", o.getState());
+        r.put("createdAt", o.getCreatedAt());
+        r.put("canContinuePayment", isPending && !isExpiredHold && o.getCheckoutUrl() != null);
+        if (o.getClub() != null) {
+            r.put("clubId", o.getClub().getId());
+            r.put("clubName", o.getClub().getName());
+            r.put("clubAddress", o.getClub().getAddress());
+            r.put("clubSport", o.getClub().getSport());
+            r.put("clubImageAvatar", o.getClub().getImageAvatar());
+            r.put("demoData", o.getClub().isDemoData());
+        }
+        List<Long> calIds = o.getCalendarIds() == null || o.getCalendarIds().isBlank()
+                ? List.of()
+                : Arrays.stream(o.getCalendarIds().split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .map(Long::valueOf)
+                        .toList();
+        List<Calender> slots = calendars.findAllById(calIds).stream()
+                .sorted(Comparator.comparing(Calender::getStartTime))
+                .toList();
+        if (!slots.isEmpty()) {
+            Calender first = slots.get(0);
+            Calender last = slots.get(slots.size() - 1);
+            r.put("pitchId", first.getPitch() != null ? first.getPitch().getId() : null);
+            r.put("pitchName", first.getPitch() != null ? first.getPitch().getName() : null);
+            r.put("date", first.getStartTime().toLocalDate().toString());
+            r.put("startTime", first.getStartTime().toLocalTime().toString().substring(0, 5));
+            r.put("endTime", last.getEndTime().toLocalTime().toString().substring(0, 5));
+            r.put("slotCount", slots.size());
         }
         return r;
     }

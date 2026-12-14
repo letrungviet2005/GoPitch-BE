@@ -14,6 +14,11 @@ public class PaymentOrder {
     private long amount;
     @Column(nullable=false) private String state = "PENDING";
     @Column(length=2000) private String checkoutUrl;
+    @Column(name="qr_code", length=2000) private String qrCode;
+    @Column(name="account_name", length=200) private String accountName;
+    @Column(name="account_number", length=64) private String accountNumber;
+    @Column(name="bin", length=32) private String bin;
+    @Column(name="payment_link_id", length=120) private String paymentLinkId;
     private Instant createdAt = Instant.now();
     private Instant expiresAt = Instant.now().plusSeconds(900);
     private Long billId;

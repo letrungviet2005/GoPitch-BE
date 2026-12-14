@@ -189,8 +189,10 @@ public class ChatService {
         boolean aiFallback = false;
         Map<String, Object> analysis;
         Map<String, Object> aiState = new LinkedHashMap<>();
+        aiState.put("conversationId", session.getId());
         aiState.put("expectedSlot", ctx.getOrDefault("expectedSlot", ""));
         aiState.put("slots", ctx);
+        aiState.put("options", options);
         aiState.put("hasOptions", !options.isEmpty());
         aiState.put("hasSelected", session.getSelectedId() != null);
         try {
@@ -198,6 +200,9 @@ public class ChatService {
                     "message", message,
                     "now", ZonedDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).toOffsetDateTime().toString(),
                     "state", aiState));
+            if (!"out_of_scope".equals(analysis.get("intent")) && analysis.get("pipelineMeta") instanceof Map<?, ?> meta) {
+                ctx.put("pipelineMeta", meta);
+            }
         } catch (Exception ex) {
             aiFallback = true;
             analysis = fallbackAnalyze(n, ctx);
@@ -785,6 +790,9 @@ public class ChatService {
             checkoutPayload.put("orderState", paymentRes.getOrDefault("state", "PENDING"));
             checkoutPayload.put("checkoutUrl", paymentRes.get("checkoutUrl"));
             checkoutPayload.put("expiresAt", paymentRes.get("expiresAt"));
+            if (paymentRes.get("qrCode") != null) checkoutPayload.put("qrCode", paymentRes.get("qrCode"));
+            if (paymentRes.get("accountName") != null) checkoutPayload.put("accountName", paymentRes.get("accountName"));
+            if (paymentRes.get("accountNumber") != null) checkoutPayload.put("accountNumber", paymentRes.get("accountNumber"));
             if (paymentRes.get("orderCode") != null) {
                 ctx.put("pendingOrderCode", paymentRes.get("orderCode"));
             }
@@ -949,7 +957,13 @@ public class ChatService {
     private String renderSafe(String intent, List<Map<String, Object>> options, boolean aiFallback) {
         if (!aiFallback) {
             try {
-                return ai.call("/chat/render", Map.of("intent", intent, "candidates", options)).get("reply").toString();
+                Map<String, Object> req = new LinkedHashMap<>();
+                req.put("intent", intent);
+                req.put("candidates", options);
+                Map<String, Object> resp = ai.call("/chat/render", req);
+                if (resp != null && resp.get("reply") != null) {
+                    return resp.get("reply").toString();
+                }
             } catch (Exception ignored) {
             }
         }

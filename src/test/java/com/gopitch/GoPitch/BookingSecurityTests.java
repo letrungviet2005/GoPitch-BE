@@ -77,16 +77,24 @@ class BookingSecurityTests {
   assertEquals("PAID_CONFLICT",orders.findById(orderA.getId()).orElseThrow().getState());
  }
  @Test void settleAllowsGracePeriodNearStartTime() {
-  org.junit.jupiter.api.Assumptions.assumeTrue(BookingService.now().getHour() < 23,
-          "Slot 60 phút bắt đầu 5 phút trước sẽ vượt qua 00:00 trong khung 23:00-23:59");
-  var order=booking.prepare(club.getId(),List.of(slot.getId()),"grace-period-key");
-  // Giả lập webhook về khi slot vừa bắt đầu 5 phút (vẫn trong grace period 15 phút)
-  LocalDateTime started5MinAgo=BookingService.now().minusMinutes(5);
-  slot.setStartTime(started5MinAgo);slot.setEndTime(started5MinAgo.plusHours(1));calendars.save(slot);
-  var freshClub=clubs.findById(club.getId()).orElseThrow();
-  freshClub.setTimeStart(LocalTime.of(0,0));freshClub.setTimeEnd(LocalTime.of(23,59));clubs.save(freshClub);
-  var res=booking.settle(order.getId(),100000);
-  assertEquals("BOOKED",res.get("state"));
+  // Dùng đồng hồ cố định 18:05 để test chạy ổn định 24/24, không bao giờ bị SKIP lúc 23h-24h.
+  ZoneId vn = ZoneId.of("Asia/Ho_Chi_Minh");
+  LocalDateTime fixedNow = LocalDateTime.of(2026, 12, 14, 18, 5);
+  BookingService.setClockForTest(Clock.fixed(fixedNow.atZone(vn).toInstant(), vn));
+  try {
+   slot.setStartTime(LocalDateTime.of(2026, 12, 15, 19, 0));
+   slot.setEndTime(LocalDateTime.of(2026, 12, 15, 20, 0));
+   calendars.save(slot);
+   var order=booking.prepare(club.getId(),List.of(slot.getId()),"grace-period-key");
+   // Giả lập webhook về khi slot vừa bắt đầu 5 phút (18:00-19:00 trong grace period 15 phút)
+   slot.setStartTime(fixedNow.minusMinutes(5));
+   slot.setEndTime(fixedNow.minusMinutes(5).plusHours(1));
+   calendars.save(slot);
+   var res=booking.settle(order.getId(),100000);
+   assertEquals("BOOKED",res.get("state"));
+  } finally {
+   BookingService.setClockForTest(null);
+  }
  }
  @Test void cancelBookingReleasesSlotAndRequiresAdminRefundConfirm() {
   var order=booking.prepare(club.getId(),List.of(slot.getId()),"cancel-refund-key");
@@ -132,4 +140,29 @@ class BookingSecurityTests {
  @Test void userCannotAccessAdmin() throws Exception {mvc.perform(get("/api/v1/admin/users").with(jwt().jwt(j->j.subject(user.getEmail())))).andExpect(status().isForbidden());}
  @Test void disabledAccountRejected() throws Exception {user.setActive(false);userRepo.save(user);mvc.perform(get("/api/v1/clubs").with(jwt().jwt(j->j.subject(user.getEmail())))).andExpect(status().isUnauthorized());}
  @Test void registrationCannotChooseAdmin(){Role admin=roles.findByName("ADMIN").orElseGet(()->{Role r=new Role();r.setName("ADMIN");return roles.save(r);});var req=new com.gopitch.GoPitch.domain.request.auth.RegisterRequestDTO();req.setName("New User");req.setEmail(UUID.randomUUID()+"@example.test");req.setPassword("password123");req.setRoleId(admin.getId());assertEquals("USER",users.registerNewUser(req).getRole().getName());}
+ @Test void myOrdersIsolatedPerAccountAndIncludesSlotDetails() throws Exception {
+  var order=booking.prepare(club.getId(),List.of(slot.getId()),"my-orders-iso-key");
+  booking.saveCheckoutDetails(order.getId(),"https://pay.example/checkout/1","000201010212","GO PITCH","0123456789","970422","pl-1");
+  mvc.perform(get("/api/v1/payment/orders/my").with(jwt().jwt(j->j.subject(user.getEmail()))))
+   .andExpect(status().isOk())
+   .andExpect(jsonPath("$[0].orderCode").value(order.getId()))
+   .andExpect(jsonPath("$[0].clubName").value("Test Badminton"))
+   .andExpect(jsonPath("$[0].pitchName").value("Cầu lông 1"))
+   .andExpect(jsonPath("$[0].canContinuePayment").value(true))
+   .andExpect(jsonPath("$[0].qrCode").value("000201010212"));
+  // Tài khoản khác không thấy đơn của user A và bị 403 khi hỏi trực tiếp orderCode
+  mvc.perform(get("/api/v1/payment/orders/my").with(jwt().jwt(j->j.subject(other.getEmail()))))
+   .andExpect(status().isOk())
+   .andExpect(jsonPath("$.length()").value(0));
+  mvc.perform(get("/api/v1/payment/orders/"+order.getId()).with(jwt().jwt(j->j.subject(other.getEmail()))))
+   .andExpect(status().isForbidden());
+ }
+ @Test void realPayOSBlocksDemoClubAndReleasesHold() {
+  club.setDemoData(true);clubs.save(club);
+  assertThrows(BadRequestException.class,()->payment.createPaymentLink(club.getId(),List.of(slot.getId()),"demo-real-payos-key"));
+  assertTrue(holds.findByCalendarId(slot.getId()).isEmpty());
+ }
+ @Test void regularUserCannotAccessAdminAiTraces() throws Exception {
+  mvc.perform(get("/api/v1/admin/ai/traces").with(jwt().jwt(j->j.subject(user.getEmail())))).andExpect(status().isForbidden());
+ }
 }

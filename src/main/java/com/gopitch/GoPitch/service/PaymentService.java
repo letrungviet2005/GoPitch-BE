@@ -60,6 +60,13 @@ public class PaymentService {
             return booking.saveCheckoutUrl(orderCode, mockCheckoutUrl(orderCode, amount, description));
         }
 
+        // Bảo vệ dữ liệu demo: mặc định chặn tạo giao dịch chuyển khoản PayOS thật trên sân demoData=true,
+        // trừ khi chủ động bật fourstars.payos.allow-demo-real-payment=true để kiểm thử VietQR PayOS thật.
+        if (!payOSProperties.isAllowDemoRealPayment() && order.getClub() != null && order.getClub().isDemoData()) {
+            booking.markExternalState(orderCode, "CANCELLED");
+            throw new BadRequestException("Không cho phép tạo giao dịch PayOS thật cho sân dữ liệu minh họa.");
+        }
+
         // Bước 2 (NGOÀI DB transaction — không giữ DB lock khi gọi HTTP PayOS).
         String signatureData = "amount=" + amount + "&cancelUrl=" + cancelUrl + "&description=" + description
                 + "&orderCode=" + orderCode + "&returnUrl=" + returnUrl;
@@ -86,10 +93,18 @@ public class PaymentService {
         Object data = response.getBody() != null ? response.getBody().get("data") : null;
         if (data instanceof Map<?, ?> dataMap && dataMap.get("checkoutUrl") != null) {
             String checkoutUrl = String.valueOf(dataMap.get("checkoutUrl"));
-            // Bước 3 (DB tx ngắn): lưu checkoutUrl.
-            return booking.saveCheckoutUrl(orderCode, checkoutUrl);
+            String qrCode = dataMap.get("qrCode") != null ? String.valueOf(dataMap.get("qrCode")) : null;
+            String accountName = dataMap.get("accountName") != null ? String.valueOf(dataMap.get("accountName")) : null;
+            String accountNumber = dataMap.get("accountNumber") != null ? String.valueOf(dataMap.get("accountNumber")) : null;
+            String bin = dataMap.get("bin") != null ? String.valueOf(dataMap.get("bin")) : null;
+            String paymentLinkId = dataMap.get("paymentLinkId") != null ? String.valueOf(dataMap.get("paymentLinkId")) : null;
+            // Bước 3 (DB tx ngắn): lưu checkoutUrl và thông tin VietQR PayOS.
+            return booking.saveCheckoutDetails(orderCode, checkoutUrl, qrCode, accountName, accountNumber, bin, paymentLinkId);
         }
-        throw new BadRequestException("Không thể tạo link thanh toán PayOS.");
+        Object desc = response.getBody() != null ? response.getBody().get("desc") : null;
+        Object code = response.getBody() != null ? response.getBody().get("code") : null;
+        String reason = desc != null ? (" (" + (code != null ? code + ": " : "") + desc + ")") : "";
+        throw new BadRequestException("Không thể tạo link thanh toán PayOS" + reason + ".");
     }
 
     /** URL trang thanh toán nội bộ (chỉ dùng khi PAYOS_MOCK=true). */

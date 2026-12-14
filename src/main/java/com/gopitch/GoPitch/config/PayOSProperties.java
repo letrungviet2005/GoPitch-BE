@@ -25,6 +25,12 @@ public class PayOSProperties {
     private boolean mock = false;
 
     /**
+     * Cho phép tạo giao dịch PayOS thật trên sân demoData=true (mặc định false để bảo vệ;
+     * chỉ bật ở môi trường local/demo khi chủ động kiểm thử quét mã VietQR PayOS thật).
+     */
+    private boolean allowDemoRealPayment = false;
+
+    /**
      * Base URL cho trang thanh toán giả lập (chỉ dùng khi PAYOS_MOCK=true).
      * Mặc định trỏ về chính BE; nếu chạy mobile trên Android emulator thì
      * cần đặt PAYOS_MOCK_BASE_URL=http://10.0.2.2:8080 để WebView mở được.

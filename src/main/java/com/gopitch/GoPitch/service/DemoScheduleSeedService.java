@@ -85,7 +85,6 @@ public class DemoScheduleSeedService {
             String cityKey = (club.getCity() == null || club.getCity().isBlank()) ? "Khác" : club.getCity();
             clubsByCity.merge(cityKey, 1, Integer::sum);
 
-            // Trong môi trường demo, bật chế độ đặt thử có nhãn "Dữ liệu minh họa"
             boolean changedClub = false;
             if (!"BOOKABLE".equals(club.getListingType())) {
                 club.setListingType("BOOKABLE");
@@ -95,8 +94,8 @@ public class DemoScheduleSeedService {
                 club.setOwnerVerified(true);
                 changedClub = true;
             }
-            if (!club.isDemoData()) {
-                club.setDemoData(true);
+            if (club.isDemoData()) {
+                club.setDemoData(false);
                 changedClub = true;
             }
             if (club.getTimeStart() == null || club.getTimeStart().isAfter(LocalTime.of(OPEN_HOUR, 0))) {
@@ -124,9 +123,10 @@ public class DemoScheduleSeedService {
             if (clubPitches.isEmpty()) {
                 boolean isBdc = "dn-bdc-basketball".equals(club.getSeedKey());
                 String baseLabel = isBdc ? "Sân Bóng rổ BDC" : defaultPitchPrefix(club.getSport());
-                for (int idx = 1; idx <= targetCourts; idx++) {
+                int clubCourtCount = Math.max(targetCourts, 2 + (int) (clubId % 3)); // 2, 3 hoặc 4 sân con
+                for (int idx = 1; idx <= clubCourtCount; idx++) {
                     Pitch p = new Pitch();
-                    p.setName(baseLabel + " " + idx + " (Minh họa)");
+                    p.setName(baseLabel + " " + idx);
                     p.setActive(true);
                     p.setClub(club);
                     p.setCreatedAt(Instant.now());
@@ -136,19 +136,28 @@ public class DemoScheduleSeedService {
                     pitchesCreated++;
                 }
                 double[] rates = hourlyRatesForSport(club.getSport());
+                PitchPrice morningPrice = new PitchPrice();
+                morningPrice.setClub(club);
+                morningPrice.setPitch(clubPitches.get(0));
+                morningPrice.setName("Khung giờ sáng");
+                morningPrice.setPrice(Math.max(50000, rates[0] - 20000));
+                morningPrice.setTimeStart(LocalTime.of(OPEN_HOUR, 0));
+                morningPrice.setTimeEnd(LocalTime.of(11, 0));
+                club.getPitchPrices().add(morningPrice);
+
                 PitchPrice dayPrice = new PitchPrice();
                 dayPrice.setClub(club);
                 dayPrice.setPitch(clubPitches.get(0));
-                dayPrice.setName("Giờ ban ngày (Minh họa)");
+                dayPrice.setName("Khung giờ chiều");
                 dayPrice.setPrice(rates[0]);
-                dayPrice.setTimeStart(LocalTime.of(OPEN_HOUR, 0));
+                dayPrice.setTimeStart(LocalTime.of(11, 0));
                 dayPrice.setTimeEnd(LocalTime.of(17, 0));
                 club.getPitchPrices().add(dayPrice);
 
                 PitchPrice peakPrice = new PitchPrice();
                 peakPrice.setClub(club);
                 peakPrice.setPitch(clubPitches.get(0));
-                peakPrice.setName("Giờ cao điểm tối (Minh họa)");
+                peakPrice.setName("Giờ cao điểm tối");
                 peakPrice.setPrice(rates[1]);
                 peakPrice.setTimeStart(LocalTime.of(17, 0));
                 peakPrice.setTimeEnd(LocalTime.of(CLOSE_HOUR, 0));
